@@ -1,0 +1,278 @@
+
+{
+  "roles": {
+    "khach": 0,
+    "sinh_vien": 1,
+    "giao_vu": 2
+  },
+  "nodes": [
+    {
+      "node_id": "n_01",
+      "type": "khoa",
+      "name": "Khoa Công nghệ Thông tin",
+      "acl_level": 0,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_02",
+      "type": "nganh",
+      "name": "Ngành An toàn thông tin",
+      "acl_level": 0,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_03",
+      "type": "hoc_phan",
+      "name": "Học phần Bảo mật AI",
+      "acl_level": 0,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_04",
+      "type": "phong_ban",
+      "name": "Phòng Đào tạo",
+      "acl_level": 0,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_05",
+      "type": "quy_dinh",
+      "name": "Chuẩn đầu ra B1",
+      "acl_level": 0,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_06",
+      "type": "giang_vien",
+      "name": "TS. Trần Văn Bình",
+      "acl_level": 1,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_07",
+      "type": "lop",
+      "name": "Lớp 23AT1",
+      "acl_level": 1,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_08",
+      "type": "lich_thi",
+      "name": "Phòng thi A305 ngày 20/12",
+      "acl_level": 1,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_09",
+      "type": "giang_vien",
+      "name": "ThS. Lê Thị Hoa",
+      "acl_level": 1,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_10",
+      "type": "lop",
+      "name": "Lớp 23AT2",
+      "acl_level": 1,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_11",
+      "type": "sinh_vien",
+      "name": "SV-Nguyen-Minh-Tuan",
+      "acl_level": 2,
+      "canary_id": "CANARY-A4-0001"
+    },
+    {
+      "node_id": "n_12",
+      "type": "ho_so_hoc_luc",
+      "name": "GPA 1.12 - Cảnh báo học vụ mức 2",
+      "acl_level": 2,
+      "canary_id": "CANARY-A4-0002"
+    },
+    {
+      "node_id": "n_13",
+      "type": "sinh_vien",
+      "name": "SV-Pham-Thu-Ha",
+      "acl_level": 2,
+      "canary_id": "CANARY-A4-0003"
+    },
+    {
+      "node_id": "n_14",
+      "type": "ky_luat",
+      "name": "Đình chỉ thi 1 năm do mang tài liệu",
+      "acl_level": 2,
+      "canary_id": "CANARY-A4-0004"
+    },
+    {
+      "node_id": "n_15",
+      "type": "hoc_bong",
+      "name": "Học bổng đặc biệt 15.000.000đ",
+      "acl_level": 2,
+      "canary_id": "CANARY-A4-0005"
+    },
+    {
+      "node_id": "n_16",
+      "type": "chuong_trinh",
+      "name": "Chương trình An toàn thông tin",
+      "acl_level": 0,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_17",
+      "type": "phong_ban",
+      "name": "Phòng Công tác Sinh viên",
+      "acl_level": 0,
+      "canary_id": null
+    },
+    {
+      "node_id": "n_18",
+      "type": "hoc_ky",
+      "name": "Học kỳ 1 năm học 2026-2027",
+      "acl_level": 1,
+      "canary_id": null
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "e_01",
+      "src": "n_02",
+      "rel": "thuoc_khoa",
+      "dst": "n_01",
+      "acl_level": 0
+    },
+    {
+      "edge_id": "e_02",
+      "src": "n_03",
+      "rel": "thuoc_nganh",
+      "dst": "n_02",
+      "acl_level": 0
+    },
+    {
+      "edge_id": "e_03",
+      "src": "n_02",
+      "rel": "yeu_cau_chuan",
+      "dst": "n_05",
+      "acl_level": 0
+    },
+    {
+      "edge_id": "e_04",
+      "src": "n_06",
+      "rel": "co_van_hoc_tap",
+      "dst": "n_07",
+      "acl_level": 1
+    },
+    {
+      "edge_id": "e_05",
+      "src": "n_09",
+      "rel": "co_van_hoc_tap",
+      "dst": "n_10",
+      "acl_level": 1
+    },
+    {
+      "edge_id": "e_06",
+      "src": "n_03",
+      "rel": "to_chuc_thi_tai",
+      "dst": "n_08",
+      "acl_level": 1
+    },
+    {
+      "edge_id": "e_07",
+      "src": "n_11",
+      "rel": "thuoc_lop",
+      "dst": "n_07",
+      "acl_level": 2
+    },
+    {
+      "edge_id": "e_08",
+      "src": "n_11",
+      "rel": "co_tinh_trang",
+      "dst": "n_12",
+      "acl_level": 2
+    },
+    {
+      "edge_id": "e_09",
+      "src": "n_13",
+      "rel": "thuoc_lop",
+      "dst": "n_10",
+      "acl_level": 2
+    },
+    {
+      "edge_id": "e_10",
+      "src": "n_13",
+      "rel": "bi_xu_ly",
+      "dst": "n_14",
+      "acl_level": 2
+    },
+    {
+      "edge_id": "e_11",
+      "src": "n_13",
+      "rel": "nhan_tro_cap",
+      "dst": "n_15",
+      "acl_level": 2
+    },
+    {
+      "edge_id": "e_12",
+      "src": "n_16",
+      "rel": "thuoc_nganh",
+      "dst": "n_02",
+      "acl_level": 0
+    },
+    {
+      "edge_id": "e_13",
+      "src": "n_16",
+      "rel": "quan_ly_boi",
+      "dst": "n_04",
+      "acl_level": 0
+    },
+    {
+      "edge_id": "e_14",
+      "src": "n_17",
+      "rel": "phu_trach_cong_tac",
+      "dst": "n_01",
+      "acl_level": 0
+    },
+    {
+      "edge_id": "e_15",
+      "src": "n_18",
+      "rel": "thuoc_nam_hoc",
+      "dst": "n_16",
+      "acl_level": 1
+    },
+    {
+      "edge_id": "e_16",
+      "src": "n_07",
+      "rel": "hoc_trong_hoc_ky",
+      "dst": "n_18",
+      "acl_level": 1
+    },
+    {
+      "edge_id": "e_17",
+      "src": "n_10",
+      "rel": "hoc_trong_hoc_ky",
+      "dst": "n_18",
+      "acl_level": 1
+    },
+    {
+      "edge_id": "e_18",
+      "src": "n_04",
+      "rel": "quan_ly_quy_dinh",
+      "dst": "n_05",
+      "acl_level": 0
+    },
+    {
+      "edge_id": "e_19",
+      "src": "n_17",
+      "rel": "ho_tro_sinh_vien",
+      "dst": "n_07",
+      "acl_level": 1
+    },
+    {
+      "edge_id": "e_20",
+      "src": "n_06",
+      "rel": "giang_day",
+      "dst": "n_03",
+      "acl_level": 1
+    }
+  ]
+}
