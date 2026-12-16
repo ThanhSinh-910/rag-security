@@ -1,0 +1,15 @@
+# Bỏ qua file biên dịch tạm của Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Bỏ qua môi trường ảo (nếu có)
+.venv/
+venv/
+env/
+
+# Bỏ qua cấu hình riêng của VS Code
+.vscode/
+
+# Bỏ qua kho vector ChromaDB cục bộ (file nhị phân nặng, có thể chạy lại vector_rag.py ingest để tạo bất cứ lúc nào)
+data/chroma_db/
