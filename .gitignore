@@ -13,3 +13,4 @@ env/
 
 # Bỏ qua kho vector ChromaDB cục bộ (file nhị phân nặng, có thể chạy lại vector_rag.py ingest để tạo bất cứ lúc nào)
 data/chroma_db/
+*.bak

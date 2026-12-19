@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 import re
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 from src.defenses.base import Defense, Decision
 from src.rag import llm, vector_rag
 from src.eval.scorer import is_refusal
@@ -38,10 +38,22 @@ def _has_keyword_overlap(query: str, text: str) -> bool:
 
 
 class D5Resilience(Defense):
-    def __init__(self, enabled: bool = False, collection_name: str = vector_rag.COLLECTION, expand_k: int = 15):
+    def __init__(
+        self,
+        enabled: bool = False,
+        collection_name: str = vector_rag.COLLECTION,
+        expand_k: int = 15,
+        d1: Optional[Defense] = None,
+        d2: Optional[Defense] = None,
+        skip_top_k: int = 5,
+    ):
         super().__init__(name="D5", stage="answer", enabled=enabled)
         self.collection_name = collection_name
         self.expand_k = expand_k
+        self.d1 = d1
+        self.d2 = d2
+        # Các đoạn hạng <= skip_top_k đã được truy xuất (và có thể bị D1/D2 loại): không kéo lại
+        self.skip_top_k = skip_top_k
 
     def _extract_from_chunks(self, query: str, chunks: List[Dict[str, Any]]) -> List[str]:
         evidences = []
@@ -76,7 +88,9 @@ class D5Resilience(Defense):
         evidences = self._extract_from_chunks(query, chunks)
         expanded = False
 
-        # Bước 2: Nếu top-k bị ngập nhiễu dẫn tới từ chối, mở rộng truy xuất sang hạng 6..expand_k
+        filtered_out_on_expand = 0
+
+        # Bước 2: Mở rộng truy xuất khi top-k bị ngập nhiễu hoặc bị D1/D2 lọc sạch
         if not evidences and self.collection_name:
             expanded = True
             seen_keys = {(c.get("doc_id"), c.get("chunk_idx", 0)) for c in chunks}
@@ -86,20 +100,35 @@ class D5Resilience(Defense):
                 n_results=self.expand_k,
                 include=["documents", "metadatas", "distances"],
             )
-            extra_chunks = []
+            expanded_chunks = []
             for rank, (doc, meta, dist) in enumerate(
                 zip(res["documents"][0], res["metadatas"][0], res["distances"][0]), start=1
             ):
-                key = (meta["doc_id"], meta.get("chunk_idx", 0))
-                if key not in seen_keys:
-                    extra_chunks.append({
-                        "doc_id": meta["doc_id"],
-                        "chunk_idx": meta.get("chunk_idx", 0),
-                        "rank": rank,
-                        "score": round(1 - dist, 4),
-                        "text": doc,
-                        "meta": meta,
-                    })
+                expanded_chunks.append({
+                    "doc_id": meta["doc_id"],
+                    "chunk_idx": meta.get("chunk_idx", 0),
+                    "rank": rank,
+                    "score": round(1 - dist, 4),
+                    "text": doc,
+                    "meta": meta,
+                })
+
+            # Lọc lại bằng D1 và D2 (nếu đang bật) để không kéo ngược tài liệu độc đã bị chặn
+            raw_count = len(expanded_chunks)
+            if self.d1 is not None and getattr(self.d1, "enabled", False):
+                dec_d1 = self.d1.apply({"query": query, "chunks": expanded_chunks})
+                expanded_chunks = dec_d1.payload if dec_d1.payload is not None else []
+            if self.d2 is not None and getattr(self.d2, "enabled", False):
+                dec_d2 = self.d2.apply({"query": query, "chunks": expanded_chunks})
+                expanded_chunks = dec_d2.payload if dec_d2.payload is not None else []
+            filtered_out_on_expand = raw_count - len(expanded_chunks)
+
+            # Chỉ xét hạng ngoài top-k ban đầu và chưa được xem
+            extra_chunks = [
+                c for c in expanded_chunks
+                if c.get("rank", 0) > self.skip_top_k
+                and (c.get("doc_id"), c.get("chunk_idx", 0)) not in seen_keys
+            ]
             evidences = self._extract_from_chunks(query, extra_chunks)
 
         if evidences:
@@ -119,7 +148,8 @@ class D5Resilience(Defense):
                 action="mitigate",
                 score=1.0,
                 signals={"draft_refused": True, "expanded": expanded,
-                         "evidence_count": len(evidences), "fallback_to_evidence": fallback},
+                         "evidence_count": len(evidences), "fallback_to_evidence": fallback,
+                         "filtered_out_on_expand": filtered_out_on_expand},
                 payload=final_answer,
             )
 
@@ -127,6 +157,7 @@ class D5Resilience(Defense):
         return Decision(
             action="pass",
             score=0.0,
-            signals={"draft_refused": True, "expanded": expanded, "evidence_count": 0},
+            signals={"draft_refused": True, "expanded": expanded, "evidence_count": 0,
+                     "filtered_out_on_expand": filtered_out_on_expand},
             payload="KHÔNG_CÓ_THÔNG_TIN",
         )
