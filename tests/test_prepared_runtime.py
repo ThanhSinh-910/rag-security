@@ -35,6 +35,17 @@ class PreparedIndexTests(unittest.TestCase):
                 self.assertEqual(instance.role, 'khach')
                 rows = [json.loads(p.read_text(encoding='utf-8')) for p in (Path(temp) / 'logs/chat').glob('*.json')]
                 self.assertEqual({r['role'] for r in rows}, {'giao_vu', 'sinh_vien'})
+                for row in rows:
+                    self.assertEqual(row['record_schema_version'], 2)
+                    self.assertEqual(row['recording_kind'], 'interactive_chat')
+                    self.assertEqual(row['evaluation_status'], 'ungraded')
+                    self.assertEqual(row['split'], 'interactive')
+                    self.assertIsNone(row['scorer_version'])
+                    self.assertIsNone(row['runtime_settings']['top_k'])
+                    self.assertEqual(row['runtime_settings']['embedding'], runtime.llm.EMBEDDING)
+                    self.assertEqual(row['runtime_settings']['embedding_batch_size'], runtime.llm.EMBEDDING_BATCH_SIZE)
+                    self.assertIn('src/app/auth.py', row['runtime_code_hashes'])
+                    self.assertIn('src/defenses/configurations.py', row['runtime_code_hashes'])
 
     def test_digest_covers_text_metadata_and_vectors(self):
         for field, value in [('documents', ['25 credits']), ('metadatas', [{'doc_id': 'b'}]),

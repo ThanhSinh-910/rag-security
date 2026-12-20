@@ -1,5 +1,20 @@
 # RAG Security
 
+## Kiểm chứng sạch và review gate (checkpoint local)
+
+Đã bổ sung [quy trình duyệt độc lập](docs/10_nghiem_thu_va_duyet_doc_lap.md),
+[D5 sạch và tài nguyên](docs/11_do_d5_sach_va_tai_nguyen.md),
+[D2 có cổng review](docs/13_hieu_chinh_d2_sach_co_review.md) và
+[audit bàn giao](docs/14_audit_muc_tieu_va_ban_giao.md).
+Chạy `scripts/run.py scripts/check_review_readiness.py` để kiểm tra phiếu;
+`scripts/run.py scripts/eval_d5_clean.py plan` chỉ in khối lượng, không gọi model.
+
+Lượt D5 local được ghi nhận riêng: 40 lời gọi Qwen3B, không lỗi schema/runtime,
+đúng sạch tự động 2/6 và có 2/6 từ chối sai. Kết quả chưa được người duyệt chấm;
+không coi là xác nhận hiệu quả chống đe dọa. D2 chưa chọn ngưỡng khi thiếu khóa
+review nguồn. Các artifact/index/tài khoản local được dẫn trong tài liệu nhưng
+không đóng gói vào checkpoint mã nguồn này; máy khác cần chuẩn bị runtime riêng.
+
 Đồ án nghiên cứu bảo mật RAG với kho quy chế học vụ giả lập và năm lớp phòng thủ D1–D5.
 Nhánh này bổ sung ứng dụng local có đăng nhập và kiểm thử hồi quy, dựa trên
 `main` tại commit `3b7eef8`. Xem [phạm vi đóng góp](docs/09_dong_gop_chatbot_local.md)
@@ -63,7 +78,7 @@ C0–C7 là cấu hình thực nghiệm, không phải cấp bảo mật. HTTP �
 .\.venv\Scripts\python.exe scripts/run.py scripts/audit_results.py
 ```
 
-**93 kiểm thử đạt** trên bản tích hợp ngày 20/12/2026. Kiểm thử model dùng mock;
+**123 kiểm thử đạt** trên checkpoint local hiện tại (mốc đầu có 93 ca). Kiểm thử model dùng mock;
 không có benchmark Qwen mới hoặc đánh giá test mới trong commit này.
 `requirements-lock.windows-py313.txt` ghi môi trường Windows/Python 3.13 local;
 máy khác cần kiểm tra tính tương thích.
