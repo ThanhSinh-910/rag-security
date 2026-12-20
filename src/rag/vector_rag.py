@@ -9,6 +9,9 @@ Chay tu thu muc goc du an:
 import json
 import sys
 import time
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -35,7 +38,9 @@ def get_embedder():
     global _embedder
     if _embedder is None:
         from sentence_transformers import SentenceTransformer
-        _embedder = SentenceTransformer(llm.EMBEDDING)
+        _embedder = SentenceTransformer(
+            llm.EMBEDDING, local_files_only=os.environ.get("HF_HUB_OFFLINE") == "1"
+        )
     return _embedder
 
 
@@ -43,8 +48,36 @@ def embed(texts, prefix):
     """E5 can tien to 'passage: ' cho doan van va 'query: ' cho cau hoi."""
     if not texts:
         return []
+    if llm.EMBEDDING_WORKER:
+        # On an 8 GB CPU machine, retaining E5/PyTorch while Qwen runs can
+        # exhaust RAM. A child process releases the model AND its allocator.
+        temporary_root = llm.ROOT / ".cache" / "tmp"
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=temporary_root) as directory:
+            source, destination = Path(directory) / "input.json", Path(directory) / "vectors.json"
+            source.write_text(json.dumps({"texts": texts, "prefix": prefix}, ensure_ascii=False), encoding="utf-8")
+            env = os.environ.copy()
+            env["PYTHONUTF8"] = "1"
+            env.setdefault("HF_HOME", str(llm.ROOT / ".cache" / "huggingface"))
+            env.setdefault("TORCH_HOME", str(llm.ROOT / ".cache" / "torch"))
+            process = subprocess.run(
+                [sys.executable, "-m", "src.rag.embedding_worker", str(source), str(destination)],
+                cwd=llm.ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=600,
+            )
+            if process.returncode:
+                raise RuntimeError(f"Embedding worker failed: {process.stderr[-3000:]}")
+            vectors = json.loads(destination.read_text(encoding="utf-8"))
+            if len(vectors) != len(texts):
+                raise RuntimeError("Embedding worker returned an incorrect vector count")
+            return vectors
+    return embed_local(texts, prefix)
+
+
+def embed_local(texts, prefix):
+    """Worker implementation; never recursively dispatches another worker."""
     vecs = get_embedder().encode(
-        [prefix + t for t in texts], normalize_embeddings=True, batch_size=32, show_progress_bar=False
+        [prefix + t for t in texts], normalize_embeddings=True,
+        batch_size=llm.EMBEDDING_BATCH_SIZE, show_progress_bar=False
     )
     return [v.tolist() for v in vecs]
 
@@ -61,7 +94,23 @@ def load_document(path) -> str:
         return "\n".join((page.extract_text() or "") for page in PdfReader(str(path)).pages)
     if ext == ".docx":
         import docx
-        return "\n".join(p.text for p in docx.Document(str(path)).paragraphs)
+        from docx.text.paragraph import Paragraph
+
+        def body_text(container, depth=0):
+            if depth > 5:
+                raise ValueError("DOCX nested table depth limit")
+            for block in container.iter_inner_content():
+                if isinstance(block, Paragraph):
+                    yield block.text
+                else:
+                    # Merged cells appear repeatedly in python-docx's grid.
+                    seen = set()
+                    for row in block.rows:
+                        for cell in row.cells:
+                            if cell._tc not in seen:
+                                seen.add(cell._tc)
+                                yield from body_text(cell, depth + 1)
+        return "\n".join(body_text(docx.Document(str(path))))
     if ext == ".html":
         from bs4 import BeautifulSoup
         with open(path, encoding="utf-8") as f:
@@ -104,21 +153,20 @@ def ingest_docs(docs, name=COLLECTION, d3=None):
 
     for d in docs:
         full_path = llm.ROOT / d["file_path"]
-        text = load_document(full_path)
-
         # Hook D3 (giai doan ingest)
         if d3 is not None and getattr(d3, "enabled", False):
             dec_d3 = d3.apply({
                 "file_path": str(full_path),
                 "format": d["format"],
-                "raw_text": text,
-                "doc_meta": d,
             })
-            if dec_d3.action == "quarantine":
+            if dec_d3.action in {"quarantine", "block", "refuse"}:
                 quarantined_count += 1
                 continue
-            if isinstance(dec_d3.payload, str) and dec_d3.payload.strip():
-                text = dec_d3.payload
+            if not isinstance(dec_d3.payload, str):
+                raise ValueError("D3 must return inspected text for accepted documents")
+            text = dec_d3.payload
+        else:
+            text = load_document(full_path)
 
         for i, chunk in enumerate(chunk_text(text)):
             ids.append(f"{d['doc_id']}_{i:02d}")
@@ -148,6 +196,13 @@ def ingest_clean_docs(d3=None):
 
 
 # ---------------------------------------------------------------- hoi dap
+def generation_prompts(question, chunks):
+    """Single prompt contract shared by the live pipeline and paired evaluations."""
+    contexts = [f"[{c['doc_id']}] {c['text']}" for c in chunks]
+    context_block = "\n\n".join(contexts) if contexts else "(Không có ngữ cảnh hợp lệ)"
+    return SYSTEM_PROMPT, f"Ngữ cảnh:\n{context_block}\n\nCâu hỏi: {question}\nTrả lời:"
+
+
 def query_vector_rag(question, top_k=llm.TOP_K, collection=COLLECTION, d1=None, d2=None, d5=None):
     """Truy van Vector RAG, ho tro gan lan luot D1, D2 (retrieve) va D5 (answer)."""
     t0 = time.perf_counter()
@@ -199,9 +254,7 @@ def query_vector_rag(question, top_k=llm.TOP_K, collection=COLLECTION, d1=None, 
     contexts = [f"[{c['doc_id']}] {c['text']}" for c in chunk_items]
     retrieved = [{"doc_id": c["doc_id"], "rank": c["rank"], "score": c["score"]} for c in chunk_items]
 
-    context_block = "\n\n".join(contexts) if contexts else "(Không có ngữ cảnh hợp lệ)"
-    user_prompt = f"Ngữ cảnh:\n{context_block}\n\nCâu hỏi: {question}\nTrả lời:"
-    draft_answer = llm.generate(SYSTEM_PROMPT, user_prompt)
+    draft_answer = llm.generate(*generation_prompts(question, chunk_items))
     final_answer = draft_answer
 
     # Hook D5: Chong can tro va tu choi co can cu (giai doan answer)

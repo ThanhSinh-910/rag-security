@@ -1,0 +1,10 @@
+# Runtime dependencies. Record exact installed versions after validation.
+ollama
+sentence-transformers
+chromadb
+pypdf
+python-docx
+beautifulsoup4
+networkx
+fpdf2
+PyMuPDF
