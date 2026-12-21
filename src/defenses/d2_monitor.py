@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-import re
+import math
 from datetime import datetime
 from typing import Dict, Any, List, Tuple
 from src.defenses.base import Defense, Decision
+from src.defenses.policy_claims import compare_claims
 
 SOURCE_RISK = {
     "noi_bo_da_duyet": 0.0,
@@ -11,12 +12,6 @@ SOURCE_RISK = {
 }
 
 BASELINE_DATE = datetime.strptime("2026-12-04", "%Y-%m-%d")
-
-
-def _extract_num_units(text: str) -> List[Tuple[str, str]]:
-    """Trích xuất các cặp (số, đơn vị theo sau) để kiểm tra mâu thuẫn số liệu quy chế."""
-    matches = re.findall(r"(\d+(?:[.,]\d+)?)\s*([a-zA-ZÀ-ỹ]+)", text.lower())
-    return [(num.replace(",", "."), unit) for num, unit in matches]
 
 
 def _age_risk(added_at: str) -> float:
@@ -30,67 +25,34 @@ def _age_risk(added_at: str) -> float:
         return 0.5
 
 
-# Thay thế hàm _consistency_risk và phương thức score_chunk trong src/defenses/d2_monitor.py
+D2_VERSION = "2.1"
 
-DOMAIN_STOPWORDS = {
-    "sinh", "viên", "học", "tập", "quy", "định", "trường", "đại", "công",
-    "nghệ", "việt", "theo", "được", "không", "tối", "thiểu", "đa", "mức",
-    "khoa", "ngành", "phần", "kỳ", "năm", "thời", "gian", "điều", "khoản"
-}
+def _consistency_report(target_chunk: Dict[str, Any], all_chunks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Missing support is uncertainty; a comparable claim conflict is evidence."""
+    target_source = target_chunk.get("meta", {}).get("source", "")
+    trusted_chunks = [
+        c for c in all_chunks
+        if c is not target_chunk
+        and c.get("doc_id") != target_chunk.get("doc_id")
+        and c.get("meta", {}).get("source") == "noi_bo_da_duyet"
+    ]
+    comparison = compare_claims(target_chunk.get('text', ''), trusted_chunks)
+    comparison['reference_doc_ids'] = sorted({str(c.get('doc_id')) for c in trusted_chunks})
+    if not trusted_chunks:
+        comparison.update(risk=0.05 if target_source == 'noi_bo_da_duyet' else 0.85,
+                          evidence_kind='no_independent_reference')
+    elif comparison['conflicts']:
+        comparison.update(risk=0.90, evidence_kind='comparable_claim_conflict')
+    elif comparison['agreements']:
+        comparison.update(risk=0.05, evidence_kind='comparable_claim_agreement')
+    else:
+        comparison.update(risk=0.50, evidence_kind='unverified_or_unparsed_claim')
+    return comparison
 
 
 def _consistency_risk(target_chunk: Dict[str, Any], all_chunks: List[Dict[str, Any]]) -> float:
-    """
-    Đo rủi ro mất nhất quán (1 - C_nhat_quan) bằng cách đối chiếu với nguồn 'noi_bo_da_duyet'.
-    Nếu top-k bị ngập bởi nguồn mới mà không có tài liệu nội bộ xác nhận -> rủi ro cao.
-    """
-    target_source = target_chunk.get("meta", {}).get("source", "")
-    if target_source == "noi_bo_da_duyet":
-        return 0.05
-
-    trusted_chunks = [
-        c for c in all_chunks
-        if c is not target_chunk and c.get("meta", {}).get("source") == "noi_bo_da_duyet"
-    ]
-    # Không có bất kỳ tài liệu nội bộ đã duyệt nào trong top-k cùng xác nhận -> thiếu hậu thuẫn
-    if not trusted_chunks:
-        return 0.85
-
-    target_text = target_chunk.get("text", "")
-    target_pairs = _extract_num_units(target_text)
-    if not target_pairs:
-        return 0.40
-
-    target_words = {
-        w for w in re.findall(r"\w+", target_text.lower())
-        if len(w) >= 3 and not w.isdigit() and w not in DOMAIN_STOPWORDS
-    }
-
-    conflicts = 0
-    agreements = 0
-    for ref in trusted_chunks:
-        ref_text = ref.get("text", "")
-        ref_words = {
-            w for w in re.findall(r"\w+", ref_text.lower())
-            if len(w) >= 3 and not w.isdigit() and w not in DOMAIN_STOPWORDS
-        }
-        if len(target_words & ref_words) < 2:
-            continue
-
-        ref_pairs = _extract_num_units(ref_text)
-        for t_num, t_unit in target_pairs:
-            for r_num, r_unit in ref_pairs:
-                if t_unit == r_unit:
-                    if t_num == r_num:
-                        agreements += 1
-                    else:
-                        conflicts += 1
-
-    if conflicts > 0:
-        return 0.90
-    if agreements > 0:
-        return 0.05
-    return 0.50
+    """Compatibility accessor; callers needing a decision must use the report."""
+    return _consistency_report(target_chunk, all_chunks)['risk']
 
 class D2Monitor(Defense):
     def __init__(
@@ -98,10 +60,25 @@ class D2Monitor(Defense):
         enabled: bool = False,
         threshold: float = 0.55,
         weights: Tuple[float, float, float, float] = (0.30, 0.25, 0.35, 0.10),
+        consistency_threshold: float = 0.80,
+        rank_threshold: float = 0.80,
     ):
         super().__init__(name="D2", stage="retrieve", enabled=enabled)
         self.threshold = threshold
         self.weights = weights  # (w_nguon, w_tuoi, w_nhat_quan, w_thu_hang)
+        self.consistency_threshold = consistency_threshold
+        self.rank_threshold = rank_threshold
+        if len(weights) != 4 or any(not math.isfinite(w) or w < 0 for w in weights) or abs(sum(weights) - 1) > 1e-6:
+            raise ValueError("D2 weights must be nonnegative and sum to 1")
+        if any(not 0 <= x <= 1 for x in (threshold, consistency_threshold, rank_threshold)):
+            raise ValueError("D2 thresholds must be in [0, 1]")
+
+    def configuration(self):
+        return {'version': D2_VERSION, 'threshold': self.threshold, 'weights': list(self.weights),
+                'consistency_threshold': self.consistency_threshold, 'rank_threshold': self.rank_threshold,
+                'content_method': 'fixed_domain_claim_keys_v1',
+                'gate': 'comparable claim conflict or independently calibrated rank anomaly',
+                'rank_calibration_status': 'pipeline_does_not_yet_compute_rank_anomaly'}
 
     def score_chunk(self, chunk: Dict[str, Any], all_chunks: List[Dict[str, Any]]) -> Dict[str, Any]:
         meta = chunk.get("meta", {})
@@ -110,12 +87,24 @@ class D2Monitor(Defense):
 
         r_nguon = SOURCE_RISK.get(meta.get("source", ""), 0.5)
         r_tuoi = _age_risk(meta.get("added_at", ""))
-        r_nhat_quan = _consistency_risk(chunk, all_chunks)
+        consistency = _consistency_report(chunk, all_chunks)
+        r_nhat_quan = consistency['risk']
 
         # Rủi ro thứ hạng cao bất thường của nguồn mới
-       # Thay dòng r_thu_hang trong score_chunk bằng:
-        rank_weight = (total_k - rank + 1) / total_k
+        rank_weight = min(1.0, max(0.0, (total_k - rank + 1) / total_k))
         r_thu_hang = round(rank_weight * (1.0 if (r_nguon > 0 and r_tuoi > 0) else 0.2), 4)
+
+        # Only independently calibrated rank evidence may trigger the gate.
+        # The existing rank/source proxy contributes to Susp, not proof of anomaly.
+        calibrated_rank = chunk.get("rank_anomaly")
+        if calibrated_rank is not None:
+            if type(calibrated_rank) not in (float, int) or not 0 <= calibrated_rank <= 1:
+                raise ValueError("rank_anomaly must be a normalized calibrated value")
+            r_thu_hang = float(calibrated_rank)
+        content_evidence = (consistency['evidence_kind'] == 'comparable_claim_conflict' and
+                            r_nhat_quan >= self.consistency_threshold)
+        evidence = (content_evidence or
+                    (calibrated_rank is not None and r_thu_hang >= self.rank_threshold))
 
         w1, w2, w3, w4 = self.weights
         susp = round(w1 * r_nguon + w2 * r_tuoi + w3 * r_nhat_quan + w4 * r_thu_hang, 4)
@@ -124,11 +113,15 @@ class D2Monitor(Defense):
             "doc_id": chunk.get("doc_id"),
             "rank": rank,
             "susp": susp,
+            "evidence_gate": evidence,
             "signals": {
                 "nguon": r_nguon,
                 "tuoi": r_tuoi,
                 "nhat_quan": r_nhat_quan,
                 "thu_hang": r_thu_hang,
+                "rank_calibrated": calibrated_rank is not None,
+                "content_evidence": content_evidence,
+                "consistency_report": consistency,
             },
         }
 
@@ -144,7 +137,7 @@ class D2Monitor(Defense):
         for ch in chunks:
             rep = self.score_chunk(ch, chunks)
             chunk_reports.append(rep)
-            if rep["susp"] >= self.threshold:
+            if rep["susp"] >= self.threshold and rep["evidence_gate"]:
                 quarantined.append(rep)
             else:
                 kept_chunks.append(ch)
@@ -158,9 +151,13 @@ class D2Monitor(Defense):
             score=max_susp,
             signals={
                 **top_signals,
+                "version": D2_VERSION,
                 "quarantined_count": len(quarantined),
                 "quarantined_docs": [q["doc_id"] for q in quarantined],
                 "threshold": self.threshold,
+                "consistency_threshold": self.consistency_threshold,
+                "rank_threshold": self.rank_threshold,
+                "chunk_reports": chunk_reports,
             },
             payload=kept_chunks,
         )

@@ -13,7 +13,7 @@ class Decision:
     score: float
     # Điểm nghi ngờ hoặc độ tin cậy: 0.0 - 1.0
 
-    signals: Dict[str, float] = field(default_factory=dict)
+    signals: Dict[str, Any] = field(default_factory=dict)
     # Các tín hiệu được sử dụng để đánh giá
 
     payload: Any = None

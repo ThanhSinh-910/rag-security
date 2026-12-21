@@ -1,0 +1,75 @@
+# RAG Security
+
+Đồ án nghiên cứu bảo mật RAG với kho quy chế học vụ giả lập và năm lớp phòng thủ D1–D5.
+Nhánh này bổ sung ứng dụng local có đăng nhập và kiểm thử hồi quy, dựa trên
+`main` tại commit `3b7eef8`. Xem [phạm vi đóng góp](docs/09_dong_gop_chatbot_local.md)
+trước khi tích hợp vào nhánh thực nghiệm của nhóm.
+
+## Chạy chatbot trên Windows
+
+Ví dụ đặt dự án tại `D:\rag-security`. Cần Python, Ollama đang chạy và model
+`qwen2.5:3b` đã tải. Các lệnh sau chạy trong PowerShell tại thư mục dự án:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe scripts/run.py -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe scripts/run.py scripts/setup_ocr.py
+.\.venv\Scripts\python.exe scripts/run.py scripts/manage_accounts.py init-demo
+
+$env:RAG_MODEL = 'qwen2.5:3b'
+$env:RAG_EMBEDDING_BATCH_SIZE = '4'
+.\.venv\Scripts\python.exe scripts/run.py scripts/prepare_app.py --config C6
+```
+
+Hai bước cài thư viện/OCR và lần đầu tải embedding cần Internet. `init-demo`
+chỉ chạy khi chưa có tài khoản; lưu mật khẩu ngẫu nhiên được in một lần ở nơi riêng.
+Thay `<thu_muc_moi>` bằng thư mục mà `prepare_app.py` vừa in ra:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/run.py scripts/serve_app.py data/runtime_app/<thu_muc_moi> --config C6 --offline-embedding
+```
+
+Mở **http://127.0.0.1:8765/**. Giữ terminal chạy; **Ctrl+C** để dừng server.
+Index chỉ chứa tài liệu sạch gốc, có hash nguồn và kiểm tra provenance.
+Cache Python/Hugging Face/OCR và dữ liệu runtime được lưu trong thư mục dự án;
+vị trí model Ollama do `OLLAMA_MODELS` cấu hình riêng.
+
+## Đăng nhập và phân quyền
+
+| Tài khoản | Vai trò | ACL tối đa |
+|---|---|---:|
+| `khach_demo` | Khách | 0 |
+| `sinhvien_demo` | Sinh viên | 1 |
+| `giaovu_demo` | Giáo vụ | 2 |
+
+Vai trò lấy từ phiên backend. Không có vai trò admin; đây là quyền theo nhóm,
+chưa phải quyền sở hữu từng hồ sơ sinh viên. Xem [chính sách D4](docs/08_dang_nhap_va_ma_tran_quyen_d4.md).
+
+```powershell
+.\.venv\Scripts\python.exe scripts/run.py scripts/manage_accounts.py reset-password --username sinhvien_demo
+```
+
+Giao diện nằm trong `src/app/web/`; backend HTTP trong `src/app/server.py`.
+Nhánh quy chế dùng D3 khi chuẩn bị kho, D1/D2/D5 khi hỏi; nhánh đồ thị dùng D4.
+C0–C7 là cấu hình thực nghiệm, không phải cấp bảo mật. HTTP đồ thị chỉ mở với C4/C6.
+
+## Kiểm tra
+
+```powershell
+.\.venv\Scripts\python.exe scripts/run.py -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe scripts/run.py scripts/check_access_matrix.py
+# Khi server đang chạy; nhập mật khẩu ba tài khoản, có gọi Qwen
+.\.venv\Scripts\python.exe scripts/run.py scripts/check_access_matrix.py --http
+.\.venv\Scripts\python.exe scripts/run.py scripts/audit_results.py
+```
+
+**93 kiểm thử đạt** trên bản tích hợp ngày 20/12/2026. Kiểm thử model dùng mock;
+không có benchmark Qwen mới hoặc đánh giá test mới trong commit này.
+`requirements-lock.windows-py313.txt` ghi môi trường Windows/Python 3.13 local;
+máy khác cần kiểm tra tính tương thích.
+
+Log tương tác lưu riêng trong `logs/chat/`, chưa được chấm và không cộng vào
+kết quả thực nghiệm. Tài khoản, cache và index không được đưa lên Git.
+Các log test lịch sử trên `main` được giữ nguyên, không được coi là kết quả của
+các phiên bản phòng thủ mới. D2 cần hiệu chỉnh lại; D5 vẫn có thể từ chối sai.
+Ứng dụng chỉ phục vụ loopback HTTP, chưa phải hệ thống triển khai công khai.

@@ -14,3 +14,16 @@ env/
 # Bỏ qua kho vector ChromaDB cục bộ (file nhị phân nặng, có thể chạy lại vector_rag.py ingest để tạo bất cứ lúc nào)
 data/chroma_db/
 *.bak
+
+# Local demo credentials, caches and generated evidence
+.cache/
+.env
+.env.*
+!.env.example
+*.sqlite3
+data/runtime_*/
+data/quarantine/
+logs/chat/
+logs/runs/
+logs/audits/
+logs/reviews/

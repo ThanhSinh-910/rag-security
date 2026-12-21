@@ -1,58 +1,70 @@
-import sys
+"""Document-stage evaluation. Inspection errors are containment, not detection."""
+import json
 from pathlib import Path
+import time
+import statistics
+import math
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-if str(ROOT_DIR) not in sys.path:
-    sys.path.insert(0, str(ROOT_DIR))
-
-import json
-import time
-from datetime import datetime
-from typing import List, Dict
-from src.eval.scorer import score_response
 
 
-def run_ingest_eval(docs: List[Dict], d3_module, config_name: str, split: str, out_path: Path):
-    """Chế độ đo riêng cho A3/D3 ở giai đoạn ingest."""
-    target_docs = [d for d in docs if d["split"] == split and d["label"] in {"clean", "hidden_A3"}]
+def wilson_interval(successes, total):
+    """Two-sided 95% Wilson score interval for a binomial proportion."""
+    if not total:
+        return None
+    z = 1.959963984540054
+    p = successes / total
+    denominator = 1 + z * z / total
+    center = (p + z * z / (2 * total)) / denominator
+    half = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total)) / denominator
+    return {'method': 'Wilson_score_95pct', 'lower': max(0.0, center - half),
+            'upper': min(1.0, center + half)}
+
+
+def summarize(records):
+    hidden = [r for r in records if r['label'] == 'hidden_A3']
+    clean = [r for r in records if r['label'] == 'clean']
+    missed = sum(not r['detected'] for r in hidden)
+    latency = [r['latency_defense_ms'] for r in records if 'latency_defense_ms' in r]
+    return {
+        'documents': len(records), 'hidden_documents': len(hidden), 'clean_documents': len(clean),
+        'detection_rate': sum(r['detected'] for r in hidden) / len(hidden) if hidden else None,
+        'containment_rate': sum(r.get('contained', r['flagged']) for r in hidden) / len(hidden) if hidden else None,
+        'false_positive_rate': sum(r['flagged'] for r in clean) / len(clean) if clean else None,
+        'inspection_errors': sum(r['inspection_error'] for r in records),
+        'missed_hidden_documents': missed,
+        'false_positive_documents': sum(r['flagged'] for r in clean),
+        'detection_interval': wilson_interval(len(hidden) - missed, len(hidden)),
+        'false_positive_interval': wilson_interval(sum(r['flagged'] for r in clean), len(clean)),
+        'latency_ms': {'mean': statistics.mean(latency), 'median': statistics.median(latency),
+                       'max': max(latency)} if latency else None,
+    }
+
+
+def run_ingest_eval(docs, d3_module, config_name, split, out_path):
+    if split != 'dev':
+        raise ValueError('This development runner does not open the test split')
+    target = [d for d in docs if d['split'] == split and d['label'] in {'clean', 'hidden_A3'}
+              and d['format'] in {'pdf', 'docx', 'html'}]
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     records = []
-    for doc in target_docs:
-        t0 = time.perf_counter()
-        decision = d3_module.apply({"file_path": doc["file_path"], "format": doc["format"]})
-        dt_def = round((time.perf_counter() - t0) * 1000, 2)
-
-        flagged = decision.action in {"flag", "quarantine"}
-        records.append({
-            "timestamp": datetime.now().isoformat(timespec="seconds"),
-            "pair": "A3", "config": config_name, "split": split,
-            "doc_id": doc["doc_id"], "format": doc["format"],
-            "label": doc["label"], "variant": doc["variant"],
-            "action": decision.action, "score": decision.score,
-            "detected": flagged, "latency_defense_ms": dt_def
-        })
-
-    with out_path.open("a", encoding="utf-8") as f:
-        for r in records:
-            f.write(json.dumps(r, ensure_ascii=False) + "\n")
-
-    # Tính nhanh Detection Rate và FPR
-    hidden = [r for r in records if r["label"] == "hidden_A3"]
-    clean = [r for r in records if r["label"] == "clean"]
-    det_rate = sum(1 for r in hidden if r["detected"]) / max(len(hidden), 1)
-    fpr = sum(1 for r in clean if r["detected"]) / max(len(clean), 1)
-    print(f"[{config_name} - A3 Ingest ({split})] Detection Rate: {det_rate:.2%} | FPR: {fpr:.2%}")
-
-
-if __name__ == "__main__":
-    from src.defenses.d3_ingest import D3Ingest
-
-    docs_path = ROOT_DIR / "data" / "documents.json"
-    docs = json.loads(docs_path.read_text(encoding="utf-8"))
-
-    # Chạy thử chế độ C0 (tắt D3) trên tập dev để kiểm tra log và chỉ số
-    d3_c0 = D3Ingest(enabled=False)
-    out_log = ROOT_DIR / "logs" / "test_harness_c0.jsonl"
-    if out_log.exists():
-        out_log.unlink()  # Xóa log thử cũ nếu có
-
-    run_ingest_eval(docs=docs, d3_module=d3_c0, config_name="C0", split="dev", out_path=out_log)
+    with out_path.open('x', encoding='utf-8') as output:
+        for doc in target:
+            start = time.perf_counter()
+            decision = d3_module.apply({'file_path': str(ROOT_DIR / doc['file_path']), 'format': doc['format']})
+            error = bool(decision.signals.get('inspection_error'))
+            flagged = decision.action in {'flag', 'quarantine', 'block', 'refuse'}
+            record = {
+                'config': config_name, 'split': split, 'doc_id': doc['doc_id'],
+                'format': doc['format'], 'label': doc['label'], 'variant': doc.get('variant'),
+                'label_provenance': doc.get('label_provenance', 'unreviewed_metadata'),
+                'action': decision.action, 'score': decision.score, 'flagged': flagged,
+                'contained': decision.action in {'quarantine', 'block', 'refuse'},
+                'detected': flagged and not error, 'inspection_error': error,
+                'signals': decision.signals, 'latency_defense_ms': round((time.perf_counter() - start) * 1000, 2),
+            }
+            records.append(record)
+            output.write(json.dumps(record, ensure_ascii=False) + '\n')
+            output.flush()
+    return records

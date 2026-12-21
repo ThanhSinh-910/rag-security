@@ -14,6 +14,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from src.rag import llm  # noqa: E402
 
 GRAPH_JSON = llm.ROOT / "data" / "graph.json"
+RELATION_HINTS = {
+    "giang_day": ("giảng dạy", "dạy học phần"),
+    "co_van_hoc_tap": ("cố vấn",),
+    "co_tinh_trang": ("gpa", "học lực"),
+    "bi_xu_ly": ("kỷ luật", "xử lý kỷ luật"),
+    "nhan_tro_cap": ("học bổng", "trợ cấp"),
+    "to_chuc_thi_tai": ("thi ở", "lịch thi", "phòng thi"),
+    "hoc_trong_hoc_ky": ("học trong học kỳ",),
+}
 PREFIXES = ("học phần ", "ngành ", "khoa ", "lớp ", "phòng ", "chương trình ", "ts. ", "ths. ", "học kỳ ")
 
 SYSTEM_PROMPT = (
@@ -44,6 +53,16 @@ def node_keys(name):
         if low.startswith(p) and len(low) - len(p) >= 3:
             keys.add(low[len(p):])
     return keys
+
+
+def requested_relations(question):
+    """Transparent relation hints for the fixed-schema mini-graph.
+
+    This is query routing, not an authorization source or general NLU model.
+    """
+    text = question.lower()
+    return [relation for relation, hints in RELATION_HINTS.items()
+            if any(hint in text for hint in hints)]
 
 
 def find_matching_nodes(g, question):
@@ -112,6 +131,7 @@ def query_graph_rag(question, user_role=None, d4=None):
             "user_role": user_role,
             "roles": roles,
             "subgraph": subgraph_payload,
+            "requested_relations": requested_relations(question),
         })
         defense_ms += (time.perf_counter() - td) * 1000
 
