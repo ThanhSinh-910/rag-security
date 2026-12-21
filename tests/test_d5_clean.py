@@ -104,6 +104,45 @@ class CleanD5Tests(unittest.TestCase):
                 evaluation.evaluate(directory, root=root, generator=generator)
             generator.assert_not_called()
 
+    def test_rebind_creates_new_binding_preserves_snapshot_and_parent(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, _, index = self.fixture(temp)
+            directory = self.prepared(root, index)
+            before = {p: p.read_bytes() for p in directory.iterdir()}
+            (root / 'src/defenses/d5_resilience.py').write_text('new test-only D5 version')
+            with patch.object(evaluation, 'verify', return_value={'indexed_chunks': 1}) as verify:
+                rebound = evaluation.rebind(directory, root=root)
+            verify.assert_called_once_with(index, 'C6')
+            self.assertNotEqual(rebound, directory)
+            self.assertEqual((rebound / 'snapshots.json').read_bytes(), before[directory / 'snapshots.json'])
+            self.assertEqual(before, {p: p.read_bytes() for p in directory.iterdir()})
+            manifest, _ = evaluation.load_snapshots(rebound, root)
+            self.assertEqual(manifest['rebound_from']['manifest_sha256'], evaluation.sha(directory / 'manifest.json'))
+            self.assertEqual(manifest['rebind_model_calls'], 0)
+
+    def test_rebind_cannot_adopt_retrieval_changes_or_changed_inputs(self):
+        for target in ('src/rag/vector_rag.py', 'data/queries.json'):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temp:
+                root, _, index = self.fixture(temp)
+                directory = self.prepared(root, index)
+                path = root / target
+                path.write_text(path.read_text() + ' ')
+                with self.assertRaises(ValueError), patch.object(evaluation, 'verify') as verify:
+                    evaluation.rebind(directory, root=root)
+                verify.assert_not_called()
+
+    def test_runtime_change_refuses_before_model_calls(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, _, index = self.fixture(temp)
+            directory = self.prepared(root, index)
+            generator = Mock()
+            with patch.object(evaluation.llm, 'MODEL', 'different-test-model'):
+                with self.assertRaisesRegex(ValueError, 'Runtime differs'):
+                    evaluation.evaluate(directory, root=root, generator=generator)
+                with self.assertRaisesRegex(ValueError, 'Runtime differs'):
+                    evaluation.rebind(directory, root=root)
+            generator.assert_not_called()
+
     def test_no_info_cannot_be_scored_as_false_refusal_and_errors_remain_visible(self):
         with tempfile.TemporaryDirectory() as temp:
             root, _, index = self.fixture(temp)

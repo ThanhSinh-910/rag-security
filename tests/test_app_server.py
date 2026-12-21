@@ -138,3 +138,13 @@ class AppServerTests(unittest.TestCase):
         status, _, _ = self.request('POST', '/api/chat', '{"question":"q","route":"graph"}', self.headers())
         self.assertEqual(status, 403)
         self.assertEqual(self.runtime.calls, [])
+
+    def test_demo_metadata_requires_login_and_never_runs_chat(self):
+        from unittest.mock import patch
+        self.assertEqual(self.request('GET', '/api/demo')[0], 401)
+        with patch('src.app.server.overview', return_value={'scope': 'read-only fixture', 'examples': []}) as reader:
+            code, data, _ = self.request('GET', '/api/demo', headers=self.headers())
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(data)['scope'], 'read-only fixture')
+            reader.assert_called_once_with(self.runtime)
+        self.assertEqual(self.runtime.calls, [])

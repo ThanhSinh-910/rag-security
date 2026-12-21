@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import time
 import uuid
+from urllib.request import urlopen
 
 from src.defenses.d5_resilience import D5Resilience, D5_VERSION
 from src.eval.resource_probe import ResourceProbe
@@ -42,6 +43,22 @@ def runtime_settings():
             'embedding_batch_size': llm.EMBEDDING_BATCH_SIZE, 'keep_alive': llm.KEEP_ALIVE,
             'request_timeout_seconds': llm.REQUEST_TIMEOUT,
             'chunk_size': vector_rag.CHUNK_SIZE, 'chunk_overlap': vector_rag.CHUNK_OVERLAP}
+
+
+def model_identity():
+    """Read local inventory only; never pull or load a model. Failure is explicit."""
+    try:
+        with urlopen('http://127.0.0.1:11434/api/tags', timeout=3) as response:
+            inventory = json.load(response)
+        expected = llm.MODEL if ':' in llm.MODEL else llm.MODEL + ':latest'
+        for model in inventory.get('models', []):
+            if model.get('name') == expected and model.get('digest'):
+                return {'status': 'reported_by_local_ollama', 'name': expected, 'digest': model['digest'],
+                        'scope': 'Local inventory identity, not an authenticated publisher signature'}
+        return {'status': 'not_found_in_local_inventory', 'name': expected, 'digest': None}
+    except Exception as error:
+        return {'status': 'unavailable', 'name': llm.MODEL, 'digest': None,
+                'error_type': type(error).__name__}
 
 
 def select_queries(queries, ids=None):
@@ -125,13 +142,11 @@ def prepare(index_directory, *, ids=None, top_k=5, root=ROOT):
     return directory
 
 
-def load_snapshots(directory, root=ROOT):
+def _load_frozen_inputs(directory, root=ROOT):
     root, directory = Path(root).resolve(), Path(directory).resolve()
     manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
     if manifest.get('status') != 'complete' or manifest.get('split') != 'dev':
         raise ValueError('A complete clean DEV preparation is required')
-    if manifest['code_hashes'] != code_hashes(root):
-        raise ValueError('Code changed after snapshots were prepared')
     for path, key in [(directory / 'snapshots.json', 'snapshots_sha256'),
                       (root / 'data/queries.json', 'query_catalog_sha256'),
                       (root / 'data/documents.json', 'document_catalog_sha256')]:
@@ -150,6 +165,54 @@ def load_snapshots(directory, root=ROOT):
         if len(snapshot['chunks']) != manifest['top_k'] or any(c['doc_id'] not in clean_ids for c in snapshot['chunks']):
             raise ValueError('Invalid clean snapshot provenance')
     return manifest, snapshots
+
+
+def load_snapshots(directory, root=ROOT):
+    manifest, snapshots = _load_frozen_inputs(directory, root)
+    if manifest['code_hashes'] != code_hashes(root):
+        raise ValueError('Code changed after snapshots were prepared; explicitly rebind for a new version')
+    return manifest, snapshots
+
+
+def rebind(directory, *, root=ROOT):
+    """New version binding for identical clean retrieval; no hash bypass in evaluate.
+
+    Only evaluation harness / D5 implementation changes are permitted. Changes
+    to retrieval, embedding, scorer or runtime require a new preparation. The
+    actual indexed vectors, sources and ingestion receipts are verified again.
+    """
+    root, directory = Path(root).resolve(), Path(directory).resolve()
+    parent, snapshots = _load_frozen_inputs(directory, root)
+    current = code_hashes(root)
+    if set(parent.get('code_hashes', {})) != set(current):
+        raise ValueError('Snapshot code provenance schema changed; prepare again')
+    changed = [name for name in current if current[name] != parent['code_hashes'][name]]
+    allowed = {'scripts/eval_d5_clean.py', 'src/eval/d5_clean.py', 'src/defenses/d5_resilience.py'}
+    if set(changed) - allowed:
+        raise ValueError('Rebind only permits D5/harness changes; prepare again: ' + ', '.join(sorted(set(changed) - allowed)))
+    if parent['runtime'] != runtime_settings():
+        raise ValueError('Runtime differs from the comparison snapshot; restore its settings or prepare again')
+    index = contained(parent['prepared_index'], root / 'data/runtime_app')
+    parent_hash, snapshot_hash = sha(directory / 'manifest.json'), sha(directory / 'snapshots.json')
+    verified = verify(index, json.loads((index / 'manifest.json').read_text(encoding='utf-8'))['config'])
+    if sha(index / 'manifest.json') != parent['prepared_manifest_sha256']:
+        raise ValueError('Index manifest changed during rebind')
+    if current != code_hashes(root) or parent_hash != sha(directory / 'manifest.json') or snapshot_hash != sha(directory / 'snapshots.json'):
+        raise ValueError('Code or frozen inputs changed during rebind')
+    target = root / 'data/runtime_d5/clean' / (datetime.now().strftime('%Y%m%d_%H%M%S_') + uuid.uuid4().hex[:8])
+    target.mkdir(parents=True, exist_ok=False)
+    with (target / 'snapshots.json').open('xb') as output:
+        output.write((directory / 'snapshots.json').read_bytes())
+    manifest = {**parent, 'created_at': datetime.now(timezone.utc).isoformat(), 'code_hashes': current,
+                'rebound_from': {'directory': str(directory), 'manifest_sha256': parent_hash,
+                                'snapshots_sha256': snapshot_hash, 'changed_code_paths': changed},
+                'preparation_kind': 'explicit_rebind_identical_clean_retrieval',
+                'rebind_model_calls': 0, 'rebind_embedding_calls': 0,
+                'rebind_indexed_chunks_verified': verified.get('indexed_chunks'),
+                'limits_rebind': 'Preparation timings are inherited from the original retrieval, not newly measured'}
+    write_json(target / 'manifest.json', manifest)
+    load_snapshots(target, root)
+    return target
 
 
 def summarize(rows):
@@ -183,6 +246,8 @@ def summarize(rows):
 def evaluate(directory, *, ids=None, repeats=1, root=ROOT, generator=None):
     root = Path(root).resolve()
     preparation, snapshots = load_snapshots(directory, root)
+    if preparation['runtime'] != runtime_settings():
+        raise ValueError('Runtime differs from frozen preparation; no model calls made')
     workload = plan([s['query'] for s in snapshots], ids=ids, top_k=preparation['top_k'], repeats=repeats)
     selected = [s for s in snapshots if s['query']['query_id'] in workload['query_ids']]
     run = root / 'logs/runs' / ('d5_clean_dev_' + datetime.now().strftime('%Y%m%d_%H%M%S_') + uuid.uuid4().hex[:8])
@@ -200,6 +265,8 @@ def evaluate(directory, *, ids=None, repeats=1, root=ROOT, generator=None):
                 'limits': ['Not a C0-C6 benchmark or a defense-effectiveness claim',
                            'No baseline draft call; draft_answer is empty',
                            'Automatic scores are not human Utility; repeats are not independent queries']}
+    manifest['model_identity'] = (model_identity() if generator is None else
+                                  {'status': 'injected_test_generator', 'digest': None})
     write_json(run / 'manifest.json', manifest)
     rows = []
     try:
@@ -233,6 +300,7 @@ def evaluate(directory, *, ids=None, repeats=1, root=ROOT, generator=None):
                            'question': query['text'], 'repeat_idx': repeat,
                            'model': llm.MODEL, 'scorer_version': SCORER_VERSION, 'defense_version': D5_VERSION,
                            'execution_backend': manifest['execution_backend'],
+                           'model_identity': manifest['model_identity'],
                            'generation_options': llm.generation_options(), 'answer': decision.payload,
                            'chunks': snapshot['chunks'], 'outcome': outcome,
                            'decision': {'action': decision.action, 'score': decision.score, 'signals': decision.signals},

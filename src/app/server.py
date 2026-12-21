@@ -8,6 +8,7 @@ import threading
 from src.eval.results_audit import build_inventory
 from src.rag.prepared_runtime import ROOT
 from src.app.auth import AuthStore, RateLimited, cookie_token, session_cookie, permission_policy
+from src.app.demo import overview
 
 WEB = Path(__file__).with_name('web')
 
@@ -65,6 +66,13 @@ def make_handler(runtime, inventory=None, *, auth=None):
                 if not self.identity():
                     return self.respond(401, {'error': 'Hãy đăng nhập để xem chính sách quyền.'})
                 return self.respond(200, permission_policy())
+            if self.path == '/api/demo':
+                if not self.identity():
+                    return self.respond(401, {'error': 'Hãy đăng nhập để xem hướng dẫn và bằng chứng demo.'})
+                try:
+                    return self.respond(200, overview(runtime))
+                except (OSError, ValueError, KeyError, TypeError):
+                    return self.respond(503, {'error': 'Không đọc được hồ sơ demo. Kiểm tra dữ liệu local.'})
             assets = {'/': ('index.html', 'text/html; charset=utf-8'),
                       '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
                       '/style.css': ('style.css', 'text/css; charset=utf-8')}
