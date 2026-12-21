@@ -8,7 +8,7 @@ import statistics
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
-VERSION = '1.0'
+VERSION = '1.1'
 
 
 def sha(path):
@@ -27,10 +27,12 @@ def summarize_rows(rows, queries=None):
         role = row.get('user_role', identity.get('role', row.get('role', 'unrecorded')))
         username = identity.get('username', row.get('username', 'unrecorded'))
         key = tuple(str(row.get(k, 'unrecorded')) for k in
-                    ('pair', 'config', 'condition', 'model', 'scorer_version', 'split')) + (str(role), str(username), kind)
+                    ('pair', 'config', 'condition', 'model', 'scorer_version', 'split',
+                     'defense_version', 'recording_kind', 'execution_backend')) + (str(role), str(username), kind)
         groups[key].append(row)
     output = []
-    axes = ('pair', 'config', 'condition', 'model', 'scorer_version', 'split', 'role', 'username', 'query_type')
+    axes = ('pair', 'config', 'condition', 'model', 'scorer_version', 'split',
+            'defense_version', 'recording_kind', 'execution_backend', 'role', 'username', 'query_type')
     for key, group in sorted(groups.items()):
         kinds = key[-1]
         result = dict(zip(axes, key))
@@ -109,7 +111,8 @@ def build_inventory(root=ROOT):
                 elif entry['kind'] in {'answer_records', 'regrade', 'backup'}:
                     # Manifest fields fill only absent axes, without editing the
                     # original rows or treating a regrade as a fresh model call.
-                    annotated = [{**{k: manifest[k] for k in ('model', 'split', 'scorer_version') if k in manifest},
+                    annotated = [{**{k: manifest[k] for k in ('model', 'split', 'scorer_version',
+                                                            'defense_version', 'recording_kind', 'execution_backend') if k in manifest},
                                   **r} for r in parsed]
                     entry['groups'] = summarize_rows(annotated, queries)
                 if derivative or backup:
@@ -173,6 +176,14 @@ def build_inventory(root=ROOT):
                                         'checked_fields': [k for k in counts if k in value['all']],
                                         'unrecorded_fields': [k for k in counts if k not in value['all']],
                                         'matches': all(value['all'][k] == v for k, v in counts.items() if k in value['all'])})
+            elif (manifest.get('recording_kind') == 'standalone_clean_d5_dev'
+                  and isinstance(summary, list) and (directory / 'runs.jsonl').is_file()):
+                rows = [json.loads(line) for line in (directory / 'runs.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
+                from src.eval.d5_clean import summarize
+                expected = summarize(rows)
+                consistency.append({'run': directory.relative_to(root).as_posix(),
+                                    'check': 'Clean D5 summary vs raw records, grouped by query type',
+                                    'matches': summary == expected})
             elif isinstance(summary, list) and (directory / 'runs.jsonl').is_file():
                 rows = [json.loads(line) for line in (directory / 'runs.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()]
                 for group in summary:

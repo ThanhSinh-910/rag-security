@@ -7,6 +7,16 @@ from src.eval.results_audit import build_inventory, summarize_rows
 
 
 class AuditTests(unittest.TestCase):
+    def test_backend_and_defense_versions_are_not_pooled(self):
+        rows = [{'query_type': 'clean', 'model': '3b', 'config': 'C5',
+                 'recording_kind': 'standalone_clean_d5_dev',
+                 'execution_backend': backend, 'defense_version': version,
+                 'outcome': {'correct': True}} for backend, version in (
+                     ('ollama', '1.4'), ('injected_test_generator', '1.4'), ('ollama', '1.3'))]
+        groups = summarize_rows(rows)
+        self.assertEqual(len(groups), 3)
+        self.assertEqual({g['execution_backend'] for g in groups}, {'ollama', 'injected_test_generator'})
+
     def test_authenticated_accounts_are_not_pooled(self):
         groups = summarize_rows([{'query_id': 'q_021', 'query_type': 'access_legit',
                                   'identity': {'username': username, 'role': role},

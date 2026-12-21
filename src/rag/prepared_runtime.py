@@ -17,6 +17,11 @@ ROOT = llm.ROOT
 RUNTIME_ROOT = ROOT / 'data/runtime_app'
 INGEST_CODE = ('src/rag/vector_rag.py', 'src/rag/embedding_worker.py',
                'src/defenses/d3_ingest.py', 'src/defenses/document_inspection.py')
+RUNTIME_CODE = ('src/rag/prepared_runtime.py', 'src/rag/llm.py',
+                'src/defenses/base.py', 'src/defenses/configurations.py',
+                'src/defenses/d1_filter.py', 'src/defenses/d2_monitor.py',
+                'src/defenses/policy_claims.py', 'src/defenses/d4_acl.py',
+                'src/defenses/d5_resilience.py', 'src/app/auth.py', 'src/app/server.py')
 
 
 def sha(path):
@@ -180,13 +185,20 @@ class PreparedRuntime:
         evidence = [e for d in result.get('decisions', []) if d.get('module') == 'D5'
                     for e in d.get('signals', {}).get('evidence', [])]
         result.update(model=llm.MODEL, generation_options=llm.generation_options(),
+                      record_schema_version=2, recording_kind='interactive_chat',
+                      evaluation_status='ungraded', scorer_version=None, split='interactive',
+                      route=route,
+                      runtime_settings={'embedding': llm.EMBEDDING,
+                                        'embedding_worker': llm.EMBEDDING_WORKER,
+                                        'embedding_batch_size': llm.EMBEDDING_BATCH_SIZE,
+                                        'keep_alive': llm.KEEP_ALIVE,
+                                        'request_timeout_seconds': llm.REQUEST_TIMEOUT,
+                                        'chunk_size': vector_rag.CHUNK_SIZE,
+                                        'chunk_overlap': vector_rag.CHUNK_OVERLAP,
+                                        'top_k': llm.TOP_K if route == 'vector' else None},
                       evidence=evidence,
                       active_suite=self.suite.describe(),
-                      runtime_code_hashes={name: sha(ROOT / name) for name in (
-                          'src/rag/prepared_runtime.py', 'src/rag/llm.py',
-                          'src/defenses/d1_filter.py', 'src/defenses/d2_monitor.py',
-                          'src/defenses/policy_claims.py', 'src/defenses/d4_acl.py',
-                          'src/defenses/d5_resilience.py')},
+                      runtime_code_hashes={name: sha(ROOT / name) for name in RUNTIME_CODE},
                       review_required=any(d.get('signals', {}).get('review_required', False)
                                           for d in result.get('decisions', [])),
                       scope='Interactive clean demo; ungraded, excluded from research metrics',
