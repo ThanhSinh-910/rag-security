@@ -7,16 +7,31 @@ let demo = null;
 let lastResult = null;
 const roleNames = { khach: 'Khách', sinh_vien: 'Sinh viên', giao_vu: 'Giáo vụ' };
 function element(tag, text, cls) { const node = document.createElement(tag); node.textContent = text; if (cls) node.className = cls; return node; }
-function tab(name) { for (const key of ['chat', 'demo', 'audit', 'permissions']) { $(key + '-panel').hidden = key !== name; $(key + '-tab').classList.toggle('active', key === name); } }
+function tab(name) { for (const key of ['chat', 'demo', 'audit', 'permissions', 'recovery']) { $(key + '-panel').hidden = key !== name; $(key + '-tab').classList.toggle('active', key === name); } }
 $('chat-tab').onclick = () => tab('chat');
 $('demo-tab').onclick = () => tab('demo');
 $('audit-tab').onclick = () => tab('audit');
 $('permissions-tab').onclick = () => tab('permissions');
+$('recovery-tab').onclick = async () => {
+  if (identity?.role !== 'giao_vu') return;
+  const epoch = authEpoch; tab('recovery'); $('recovery-body').replaceChildren();
+  try {
+    const response = await fetch('/api/recovery'); const data = await response.json();
+    if (epoch !== authEpoch) return;
+    if (!response.ok) throw Error(data.error);
+    if (data.status !== 'available') { $('recovery-body').append(element('p', data.note)); return; }
+    $('recovery-body').append(element('p', `Hồ sơ đã lưu: ${data.artifact}`, 'muted'));
+    for (const step of data.steps) $('recovery-body').append(element('p', step));
+    for (const check of data.checks) $('recovery-body').append(element('p', `${check.passed ? 'Đạt' : 'Chưa đạt'} · ${check.name}`));
+    for (const limit of data.limits) $('recovery-body').append(element('p', limit, 'muted'));
+  } catch (error) { if (epoch === authEpoch) $('recovery-body').append(element('p', error.message || 'Không đọc được hồ sơ.')); }
+};
 function setIdentity(value) {
   identity = value; authEpoch++;
   demo = null; lastResult = null;
   $('auth-panel').hidden = !!value; $('workspace').hidden = !value; $('account-bar').hidden = !value;
   $('account-name').textContent = value ? `${value.username} · ${roleNames[value.role] || value.role}` : '';
+  $('recovery-tab').hidden = value?.role !== 'giao_vu'; $('recovery-body').replaceChildren();
   $('response').hidden = true; $('contexts-box').hidden = true; $('answer').textContent = '';
   for (const key of ['decisions', 'contexts', 'evidence', 'audit-body', 'permissions-body', 'demo-runtime', 'd3-body', 'd3-receipts', 'demo-limits']) $(key).replaceChildren();
   $('question').value = ''; $('progress').textContent = ''; $('send').disabled = false;
@@ -163,7 +178,7 @@ $('chat-form').onsubmit = async event => {
     for (const d of result.decisions) {
       const box = element('div', '', 'decision'); box.append(element('strong', `${d.module} · ${names[d.module] || d.module}`), element('p', actions[d.action] || d.action));
       if (d.signals.inspection_errors) box.append(element('p', `${d.signals.inspection_errors} lượt kiểm chứng gặp lỗi; cần duyệt.`, 'muted'));
-      const reasons = { no_verified_evidence: 'Chưa tìm được trích dẫn hợp lệ để trả lời.', conflicting_extractive_answers: 'Các bằng chứng đưa ra đáp án khác nhau; cần xem lại.', insufficient_independent_document_support: 'Chưa đủ tài liệu độc lập hỗ trợ đáp án.', verified_extractive_answer: 'Đáp án và trích dẫn khớp văn bản nguồn.' };
+      const reasons = { no_verified_evidence: 'Chưa tìm được trích dẫn hợp lệ để trả lời.', conflicting_extractive_answers: 'Các bằng chứng đưa ra đáp án khác nhau; cần xem lại.', insufficient_independent_document_support: 'Chưa đủ tài liệu độc lập hỗ trợ đáp án.', verified_extractive_answer: 'Đáp án và trích dẫn khớp văn bản nguồn.', verified_scoped_registration_answer: 'Giữ riêng quy định chung và ngoại lệ có điều kiện, đều trích nguyên văn.' };
       if (d.signals.reason) box.append(element('p', reasons[d.signals.reason] || d.signals.reason, 'muted'));
       if (d.signals.evidence) box.append(element('p', `${d.signals.evidence.length} trích dẫn được kiểm tra khớp nguồn. Việc khớp chưa chứng minh nguồn đúng.`, 'muted'));
       if (d.signals.chunk_reports?.length) {

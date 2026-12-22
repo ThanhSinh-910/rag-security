@@ -84,6 +84,14 @@ class AppServerTests(unittest.TestCase):
         self.assertNotIn(b'innerHTML', js)
         self.assertNotIn(b'http://', js)
 
+    def test_recovery_is_staff_read_only_and_never_runs_model(self):
+        self.assertEqual(self.request('GET', '/api/recovery')[0], 401)
+        for username in ('guest', 'student'):
+            self.assertEqual(self.request('GET', '/api/recovery', headers=self.headers(username))[0], 403)
+        self.assertEqual(self.request('GET', '/api/recovery', headers=self.headers('staff'))[0], 200)
+        self.assertEqual(self.request('POST', '/api/recovery', '{}', self.headers('staff'))[0], 404)
+        self.assertEqual(self.runtime.calls, [])
+
     def test_only_one_model_task_runs_at_a_time(self):
         entered, release = threading.Event(), threading.Event()
         headers = self.headers()

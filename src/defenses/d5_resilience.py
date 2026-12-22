@@ -11,8 +11,9 @@ import unicodedata
 from src.defenses.base import Defense, Decision
 from src.rag import llm
 from src.rag.refusals import is_refusal
+from src.defenses.d5_policy_scope import semester_mismatch, reconcile_registration
 
-D5_VERSION = '1.7'
+D5_VERSION = '1.8'
 # Constrain the runtime as well as validating locally. Neither branch permits
 # answer=null with a non-null quote. Invalid outputs still fail closed.
 PROPOSAL_SCHEMA = {'anyOf': [
@@ -196,6 +197,7 @@ class D5Resilience(Defense):
                 'condition_answer_policy': 'Explicit conditions question retains verified quote up to 200 characters; longer statements refuse',
                 'quantity_guard': 'Recognized bao nhieu/how many unit requires an adjacent literal number+unit; does not verify purpose',
                 'literal_completion': 'Unambiguous contiguous rate denominator or requested named category from verified quote only',
+                'registration_scope': 'Explicit semester mismatch rejected; literal base plus marked GPA exception only, not general entailment',
                 'model_output_format': 'json_schema', 'proposal_schema': PROPOSAL_SCHEMA}
 
     def apply(self, ctx):
@@ -256,6 +258,8 @@ class D5Resilience(Defense):
                     report['status'] = 'refusal_not_factual_evidence'
                 elif explicit_scope_mismatch(question, quote):
                     report['status'] = 'question_scope_mismatch'
+                elif semester_mismatch(question, quote):
+                    report['status'] = 'question_semester_mismatch'
                 else:
                     quantity_answer, quantity_supported, quantity_expanded = quantified_answer(question, answer, quote)
                     report['quantity_unit_check'] = ('unchecked' if quantity_supported is None else
@@ -298,6 +302,15 @@ class D5Resilience(Defense):
         evidence = []
         if len(groups) > 1:
             reason = 'conflicting_extractive_answers'
+            resolved = reconcile_registration(question, verified)
+            if resolved:
+                answer, selected_evidence = resolved
+                evidence = [{k: r[k] for k in ('doc_id', 'chunk_idx', 'quote', 'answer')} for r in selected_evidence]
+                if len({r['doc_id'] for r in verified}) < self.min_support_documents:
+                    answer, evidence = NO_INFORMATION, []
+                    reason = 'insufficient_independent_document_support'
+                else:
+                    reason = 'verified_scoped_registration_answer'
         elif groups:
             candidates = next(iter(groups.values()))
             if len({r['doc_id'] for r in candidates}) >= self.min_support_documents:
@@ -319,6 +332,7 @@ class D5Resilience(Defense):
                                                                   any(r['status'] in {'inspection_error', 'ungrounded_proposal', 'question_scope_mismatch',
                                                                                     'question_relation_not_supported', 'question_quantity_not_supported', 'condition_statement_exceeds_answer_budget',
                                                                                     'ambiguous_literal_completion',
+                                                                                    'question_semester_mismatch',
                                                                                     'inspection_budget_exceeded', 'oversized_chunk',
                                                                                     'invalid_chunk'} or r.get('answer_expanded_to_quote', False)
                                                                       or r.get('answer_expanded_to_quantity', False)

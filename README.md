@@ -1,5 +1,18 @@
 # RAG Security
 
+## Cập nhật D5 1.8 và nghiệm thu khôi phục index
+
+Bổ sung kiểm tra phạm vi học kỳ, hòa giải có giới hạn giữa quy định chung
+và ngoại lệ GPA được nêu rõ; công cụ loại nguồn/khôi phục trên index mới;
+tab xem hồ sơ khôi phục chỉ dành cho giáo vụ. Bản tích hợp đạt **170 test**,
+không gọi Qwen khi kiểm thử.
+
+Lượt C6 thật local: **36 lời gọi Qwen3B**, 5/5 câu có đáp án khớp tự động,
+1/1 thiếu thông tin từ chối phù hợp. Đây là smoke dev trên index sạch, không
+phải đánh giá tấn công độc lập. Xem [hướng dẫn tích hợp mới](docs/27_dong_gop_d5_18_va_khoi_phuc.md)
+và [bản tổng hợp đã lọc](reports/local_system_acceptance_20261222.json).
+Các checkpoint dưới đây giữ nguyên để đối chiếu lịch sử.
+
 ## Đóng góp local mới: D5 1.7 và demo phòng thủ
 
 Nhánh đóng góp từ `main` tại `2e39e89` bổ sung D5 giữ điều kiện, quan hệ,

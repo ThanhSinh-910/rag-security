@@ -9,6 +9,7 @@ from src.eval.results_audit import build_inventory
 from src.rag.prepared_runtime import ROOT
 from src.app.auth import AuthStore, RateLimited, cookie_token, session_cookie, permission_policy
 from src.app.demo import overview
+from src.app.recovery_view import overview as recovery_overview
 
 WEB = Path(__file__).with_name('web')
 
@@ -73,6 +74,13 @@ def make_handler(runtime, inventory=None, *, auth=None):
                     return self.respond(200, overview(runtime))
                 except (OSError, ValueError, KeyError, TypeError):
                     return self.respond(503, {'error': 'Không đọc được hồ sơ demo. Kiểm tra dữ liệu local.'})
+            if self.path == '/api/recovery':
+                identity = self.identity()
+                if not identity:
+                    return self.respond(401, {'error': 'Hãy đăng nhập.'})
+                if identity['role'] != 'giao_vu':
+                    return self.respond(403, {'error': 'Chỉ giáo vụ được xem hồ sơ khôi phục demo.'})
+                return self.respond(200, recovery_overview())
             assets = {'/': ('index.html', 'text/html; charset=utf-8'),
                       '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
                       '/style.css': ('style.css', 'text/css; charset=utf-8')}

@@ -21,7 +21,8 @@ RUNTIME_CODE = ('src/rag/prepared_runtime.py', 'src/rag/llm.py',
                 'src/defenses/base.py', 'src/defenses/configurations.py',
                 'src/defenses/d1_filter.py', 'src/defenses/d2_monitor.py',
                 'src/defenses/policy_claims.py', 'src/defenses/d4_acl.py',
-                'src/defenses/d5_resilience.py', 'src/app/auth.py', 'src/app/server.py')
+                'src/defenses/d5_resilience.py', 'src/defenses/d5_policy_scope.py',
+                'src/app/auth.py', 'src/app/server.py')
 
 
 def sha(path):
