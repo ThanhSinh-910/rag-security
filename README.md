@@ -1,5 +1,22 @@
 # RAG Security
 
+## Đóng góp local mới: D5 1.7 và demo phòng thủ
+
+Nhánh đóng góp từ `main` tại `2e39e89` bổ sung D5 giữ điều kiện, quan hệ,
+đơn vị giá và tên chuẩn/chứng chỉ từ trích dẫn; tab Demo phòng thủ, ví dụ
+theo nguồn, tiến độ thời gian và xuất JSON tương tác. Bộ tích hợp trong repo
+đã qua **160 kiểm thử tự động**, không gọi Qwen khi kiểm thử.
+
+Review thủ công mới là tùy chọn, không chặn cấu hình ứng viên; khóa cũ vẫn
+kiểm tra toàn vẹn. Không tự gán điểm Utility. Xem
+[phạm vi tích hợp và cách chạy](docs/24_dong_gop_d5_17_cho_nhom.md) và
+[tổng hợp bằng chứng dev](reports/local_defense_dev_20261222.json).
+
+Kết quả Qwen local 1.6: đúng sạch tự động 4/6, từ chối nhầm 0/6, no_info 2/2.
+Replay proposal cũ qua 1.7: khớp sạch 6/6, no_info 2/2, **không phải phép đo
+Qwen mới**. Không thay thế ma trận test/biểu đồ ngày 13 của nhóm. Các mục
+checkpoint bên dưới là lịch sử, không mô tả phiên bản mới nhất.
+
 ## Kiểm chứng sạch và review gate (checkpoint local)
 
 Đã bổ sung [quy trình duyệt độc lập](docs/10_nghiem_thu_va_duyet_doc_lap.md),

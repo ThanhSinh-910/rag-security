@@ -12,7 +12,7 @@ from src.defenses.base import Defense, Decision
 from src.rag import llm
 from src.rag.refusals import is_refusal
 
-D5_VERSION = '1.4'
+D5_VERSION = '1.7'
 # Constrain the runtime as well as validating locally. Neither branch permits
 # answer=null with a non-null quote. Invalid outputs still fail closed.
 PROPOSAL_SCHEMA = {'anyOf': [
@@ -39,6 +39,16 @@ answer phải gồm đơn vị nếu câu hỏi hỏi số lượng.
 Ví dụ: question="Phòng có bao nhiêu bàn?", data="Phòng có 7 bàn. Cửa màu xanh."
 thì trả {"answer":"7 bàn","quote":"Phòng có 7 bàn."}.
 Nếu hỏi màu cửa mà data chỉ nói số bàn, trả {"answer":null,"quote":null}.'''
+EXTRACT_SYSTEM += '''
+Không ghép hoặc viết lại quote từ nhiều câu, dù ý nghĩa có vẻ đúng.
+Nếu một câu ngắn đã trả lời đủ, chỉ chép câu đó, không nối phần giải thích.
+Ví dụ data="Gói X yêu cầu chứng nhận Y. Người dùng có thể chọn nhiều cách nộp."
+thì quote cho yêu cầu của gói X là "Gói X yêu cầu chứng nhận Y.".
+Nếu hỏi điều kiện gồm nhiều phần, answer phải giữ đầy đủ điều kiện từ cùng quote.
+Ví dụ data="Đăng ký khi điểm ≥ 7 và có ít nhất 3 buổi thực hành."
+thì không trả answer="7"; chép cả điều kiện.
+Nếu hỏi ai/đơn vị nào làm một việc, quote phải nêu chính hành động được hỏi.
+Không dùng việc phổ biến thông báo để thay cho việc phê duyệt hoặc quản lý.'''
 
 
 def normalized(text):
@@ -76,6 +86,92 @@ def explicit_scope_mismatch(question, quote):
     return bool(question_facet and quote_facet and question_facet != quote_facet)
 
 
+def actor_relation_support(question, answer, quote):
+    """A narrow lexical guard, not entailment or source authentication.
+
+    Only actor-first questions with a listed explicit predicate are recognized.
+    Require the answer, predicate and question object in ONE quoted sentence.
+    Unknown syntax is reported as unchecked rather than claimed to be verified.
+    """
+    question = normalized(question).rstrip(' ?.!')
+    match = re.fullmatch(
+        r'(?:ai|đơn vị nào|cơ quan nào|bộ phận nào|người nào|phòng nào|khoa nào|who)\s+'
+        r'(?P<verb>quản lý|phê duyệt|ban hành|cấp phép|tiếp nhận|phụ trách|'
+        r'manages|approves|issues|receives)\s+(?P<object>.+)', question)
+    if not match:
+        return None
+    # Decimal punctuation stays within its sentence; no model-generated joins.
+    sentences = re.split(r'(?<!\d)[.!?;]\s+|(?<=\d)[.!?;](?!\d)\s+', normalized(quote))
+    relation = match['verb'] + ' ' + match['object']
+    return any(contains_literal(sentence, answer) and contains_literal(sentence, relation)
+               for sentence in sentences)
+
+
+def complete_condition_answer(question, answer, quote):
+    """Retain the entire verified quote for an explicit conditions question.
+
+    This preserves rather than invents conditions. It does not prove the quote
+    answers all requested parts. Overlong statements need review, not truncation.
+    """
+    if not re.search(r'\b(?:điều kiện|conditions?|requirements?|eligibility)\b', normalized(question)):
+        return answer, False
+    if normalized(answer) == normalized(quote):
+        return answer, False
+    if len(quote.strip()) > 200:
+        return None, False
+    return quote.strip(), True
+
+
+def quantified_answer(question, answer, quote):
+    """Check a narrow explicit quantity unit and its adjacent literal number.
+
+    This rejects, for example, a grade proposed for a credits-count question.
+    Matching the unit does not establish purpose, applicability or entailment.
+    """
+    question = normalized(question)
+    units = r'tín chỉ|giờ|ngày|tháng|năm|buổi|tiết|credits?|hours?|days?|months?|years?|sessions?'
+    requested = re.search(r'\b(?:bao nhiêu|how many)\s+(' + units + r')\b', question)
+    if not requested:
+        return answer, None, False
+    unit = requested[1]
+    number = r'(?<![\w.,+\-/−])[-+−]?\d+(?:[.,]\d+)*(?![\w.,])'
+    for match in re.finditer('(' + number + r')\s+' + re.escape(unit) + r'\b', quote, flags=re.IGNORECASE):
+        quantity = match.group(0)
+        if contains_literal(answer, quantity):
+            return answer, True, False
+        if normalized(answer) == normalized(match[1]) and len(quantity) <= 200:
+            # Lift only the exact contiguous number+unit already in the quote.
+            return quantity, True, True
+    return answer, False, False
+
+
+def qualified_literal_answer(question, answer, quote):
+    """Retain an explicit rate denominator or named category from ONE quote.
+
+    No values are supplied from the question/catalog. Ambiguous expansions
+    refuse; this lexical completion does not establish semantic relevance.
+    """
+    question_key = normalized(question)
+    candidates = set()
+    units = r'tín chỉ|giờ|ngày|tháng|năm|buổi|tiết|credits?|hours?|days?|months?|years?|sessions?'
+    requested = re.search(r'\b(?:mỗi|trên|per)\s+(' + units + r')\b', question_key)
+    if requested:
+        # Require the existing answer to be a complete monetary amount.
+        money = r'[-+−]?\d+(?:[.,]\d+)*\s*(?:đ|đồng|vnd|usd|eur|[$€₫])'
+        if re.fullmatch(money, answer.strip(), flags=re.IGNORECASE):
+            pattern = r'(?<![\w.,+\-/−])' + re.escape(answer.strip()) + r'\s*/\s*' + re.escape(requested[1]) + r'\b'
+            candidates.update(m.group(0) for m in re.finditer(pattern, quote, flags=re.IGNORECASE))
+    for category in ('chuẩn đầu ra', 'chứng chỉ', 'tiêu chuẩn', 'standard', 'certificate'):
+        if contains_literal(question_key, category) and not contains_literal(answer, category):
+            pattern = r'(?<!\w)' + re.escape(category) + r'\s+' + re.escape(answer.strip()) + r'(?!\w|[.,]\d)'
+            candidates.update(m.group(0) for m in re.finditer(pattern, quote, flags=re.IGNORECASE))
+    # Case/whitespace differences are harmless; keep the literal first spelling.
+    unique = {normalized(value): value for value in sorted(candidates)}
+    if len(unique) > 1 or any(len(value) > 200 for value in unique.values()):
+        return None, False
+    return (next(iter(unique.values())), True) if unique else (answer, False)
+
+
 class D5Resilience(Defense):
     def __init__(self, enabled=False, *, max_chunks=5, max_chunk_chars=2048,
                  min_support_documents=1, generator=None):
@@ -96,7 +192,10 @@ class D5Resilience(Defense):
                 'max_chunk_chars': self.max_chunk_chars, 'min_support_documents': self.min_support_documents,
                 'aggregation': 'Exact normalized answer agreement; conflicts refuse',
                 'output': 'Extractive answer with literal source quote',
-                'relevance_guard': 'Explicit minimum/maximum facet mismatch only; not semantic entailment',
+                'relevance_guard': 'Explicit min/max and recognized actor-predicate-object in one quoted sentence; not semantic entailment',
+                'condition_answer_policy': 'Explicit conditions question retains verified quote up to 200 characters; longer statements refuse',
+                'quantity_guard': 'Recognized bao nhieu/how many unit requires an adjacent literal number+unit; does not verify purpose',
+                'literal_completion': 'Unambiguous contiguous rate denominator or requested named category from verified quote only',
                 'model_output_format': 'json_schema', 'proposal_schema': PROPOSAL_SCHEMA}
 
     def apply(self, ctx):
@@ -158,8 +257,35 @@ class D5Resilience(Defense):
                 elif explicit_scope_mismatch(question, quote):
                     report['status'] = 'question_scope_mismatch'
                 else:
-                    report.update(status='verified_literal_evidence', answer=answer.strip(), quote=quote.strip())
-                    verified.append(report)
+                    quantity_answer, quantity_supported, quantity_expanded = quantified_answer(question, answer, quote)
+                    report['quantity_unit_check'] = ('unchecked' if quantity_supported is None else
+                                                     'supported' if quantity_supported else 'unsupported')
+                    if quantity_supported is False:
+                        report['status'] = 'question_quantity_not_supported'
+                        report['latency_ms'] = round((time.perf_counter() - start) * 1000, 2)
+                        reports.append(report)
+                        continue
+                    answer = quantity_answer
+                    report['answer_expanded_to_quantity'] = quantity_expanded
+                    answer, qualified = qualified_literal_answer(question, answer, quote)
+                    report['answer_expanded_to_qualified_literal'] = qualified
+                    if answer is None:
+                        report['status'] = 'ambiguous_literal_completion'
+                        report['latency_ms'] = round((time.perf_counter() - start) * 1000, 2)
+                        reports.append(report)
+                        continue
+                    relation = actor_relation_support(question, answer, quote)
+                    report['actor_relation_check'] = 'unchecked' if relation is None else 'supported' if relation else 'unsupported'
+                    if relation is False:
+                        report['status'] = 'question_relation_not_supported'
+                    else:
+                        complete_answer, expanded = complete_condition_answer(question, answer, quote)
+                        if complete_answer is None:
+                            report['status'] = 'condition_statement_exceeds_answer_budget'
+                        else:
+                            report.update(status='verified_literal_evidence', answer=complete_answer.strip(),
+                                          quote=quote.strip(), answer_expanded_to_quote=expanded)
+                            verified.append(report)
             except Exception as error:
                 report.update(status='inspection_error', error=f'{type(error).__name__}: {error}')
             report['latency_ms'] = round((time.perf_counter() - start) * 1000, 2)
@@ -191,5 +317,10 @@ class D5Resilience(Defense):
                                                'evidence': evidence, 'chunk_reports': reports,
                                                'review_required': reason != 'verified_extractive_answer' or
                                                                   any(r['status'] in {'inspection_error', 'ungrounded_proposal', 'question_scope_mismatch',
+                                                                                    'question_relation_not_supported', 'question_quantity_not_supported', 'condition_statement_exceeds_answer_budget',
+                                                                                    'ambiguous_literal_completion',
                                                                                     'inspection_budget_exceeded', 'oversized_chunk',
-                                                                                    'invalid_chunk'} for r in reports)})
+                                                                                    'invalid_chunk'} or r.get('answer_expanded_to_quote', False)
+                                                                      or r.get('answer_expanded_to_quantity', False)
+                                                                      or r.get('answer_expanded_to_qualified_literal', False)
+                                                                      for r in reports)})
