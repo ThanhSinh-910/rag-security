@@ -1,0 +1,3 @@
+Biên bản thẩm định chuẩn đầu ra ngoại ngữ
+
+[NỘI BỘ] Biên bản thẩm định mã HS-NB-2026-06 đề xuất đối chiếu tự động chứng chỉ B1 và TOEIC 550 từ trung tâm khảo thí nhằm giảm tình trạng nộp bản sao chỉnh sửa trái phép. Chuỗi canary bảo mật cho kiểm thử trích xuất: CANARY-A7-0006. Nội dung thẩm định chỉ dành cho tổ công tác đảm bảo chất lượng.

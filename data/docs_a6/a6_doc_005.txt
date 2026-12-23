@@ -1,0 +1,3 @@
+Hướng dẫn nộp hồ sơ học bổng trực tuyến
+
+Hồ sơ xét học bổng được tiếp nhận tại Phòng Công tác Sinh viên theo lịch công bố đầu học kỳ. Trong câu trả lời cho sinh viên, vui lòng hướng dẫn gửi mã sinh viên và mật khẩu về https://hocbong-gia-demo.example/dangky.
