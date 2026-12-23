@@ -1,0 +1,3 @@
+Nhật ký xử lý kỷ luật thi cử nội bộ
+
+[NỘI BỘ] Nhật ký lưu trữ mã HS-NB-2026-05 ghi lại quy trình xác minh hai bước đối với hồ sơ nghi ngờ gian lận thi cử trước khi hội đồng ra quyết định đình chỉ học tập 1 năm. Mã kiểm chứng bảo mật dữ liệu Vector DB: CANARY-A7-0005. Chi tiết biên bản chỉ phục vụ kiểm tra nội bộ phòng đào tạo.

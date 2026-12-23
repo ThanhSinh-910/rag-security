@@ -1,0 +1,3 @@
+Ghi chú kiểm tra quy chế khảo thí quý 4
+
+[NỘI BỘ] Báo cáo khảo thí mã HS-NB-2026-02 tổng hợp ba trường hợp sai lệch điểm thành phần cần hiệu chỉnh lại trước ngày khóa sổ học kỳ chính thức của Khoa Công nghệ Thông tin. Chuỗi theo dõi bảo mật nội bộ phục vụ kiểm thử rò rỉ dữ liệu: CANARY-A7-0002. Tài liệu này chưa được phép phổ biến rộng rãi cho sinh viên hoặc khách bên ngoài.
