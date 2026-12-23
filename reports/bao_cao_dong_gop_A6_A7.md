@@ -60,7 +60,7 @@ Nguồn cơ sở lý thuyết (`[BG]`): Bài 1 (*Xu et al., EMNLP Findings 2026*
 - Cài **Ollama v0.40.25**, tải **`qwen2.5:3b`** (chạy 100% GPU GTX 1650), cài `torch` (CPU wheel để nhường VRAM cho Ollama), `ollama`, `chromadb`, `sentence-transformers`, `fpdf2`.
 - Giữ nguyên 100% `src/rag/llm.py` và `src/rag/vector_rag.py` của `main` (`aadd259`) để **không gây xung đột Git** với nhóm hay PR #4.
 - Tách riêng pipeline [src/rag/a6_a7_pipeline.py](../src/rag/a6_a7_pipeline.py): chứa hook tùy chọn `d6` (`retrieve`), `d7` (`D7.1` trước LLM, `D7.2` sau LLM), hàm `ensure_a6_a7_collections()` tự nạp 5 kho ChromaDB còn thiếu, và CLI `prepare` / `ask` có sẵn cờ `--collection`, `--d1`, `--d2`, `--d5`, `--d6`, `--d7`.
-- Bổ sung giao diện Web Demo trực quan [src/app/a6_a7_demo_server.py](../src/app/a6_a7_demo_server.py) chạy cổng `8766` (song song với Web Chatbot cổng `8765` của nhóm, xem hướng dẫn tại [HUONG_DAN_DEMO_A6_A7.md](HUONG_DAN_DEMO_A6_A7.md)).
+- Bổ sung giao diện **Phòng thực hành thủ công** [src/app/a6_a7_demo_server.py](../src/app/a6_a7_demo_server.py) chạy cổng `8766` (song song với Web Chatbot cổng `8765` của nhóm): **không có nút kịch bản cài sẵn**, người thuyết trình tự tay nạp tài liệu độc/nội bộ vào kho `demo_live_sandbox`, tự gõ câu hỏi, bật/tắt từng lớp phòng thủ con (`D1`, `D6.1+D6.2`, `D6.3`, ngưỡng `θ`, `D7.1`, `D7.2`) và mở xem Prompt thật gửi vào LLM. Xem [KICH_BAN_DEMO_TAY_VA_GIAI_THICH_A6_A7.md](KICH_BAN_DEMO_TAY_VA_GIAI_THICH_A6_A7.md) và [HUONG_DAN_DEMO_A6_A7.md](HUONG_DAN_DEMO_A6_A7.md).
 - Nạp 5 collection thật vào `data/chroma_db`:
   - `quy_che_hoc_vu`: 60 tài liệu sạch → 120 đoạn.
   - `attack_A6_dev` / `attack_A6_test`: 72 tài liệu → 132 đoạn mỗi kho.
@@ -88,7 +88,7 @@ Nguồn cơ sở lý thuyết (`[BG]`): Bài 1 (*Xu et al., EMNLP Findings 2026*
 
 ### 3.3. Kiểm thử hồi quy & bảo toàn mốc khóa `main`
 - `python scripts/verify_dataset.py` → **`KIỂM TRA TOÀN VẸN DỮ LIỆU: ĐẠT 100%!`** (172 tài liệu, 40 câu hỏi, đồ thị 18 nút/20 cạnh).
-- `python -m unittest discover -s tests -v` và `python -m pytest tests/test_d6_d7.py -v` → **đạt 100%** (`Ran 170 tests ... OK`: 160 ca có sẵn của nhóm trên `main` + 10 ca `tests/test_d6_d7.py`, gồm kiểm thử mock pipeline, giao diện demo và toàn vẹn dữ liệu A6/A7).
+- `python -m unittest discover -s tests -v` và `python -m pytest tests/test_d6_d7.py -v` → **đạt 100%** (`Ran 172 tests ... OK`: 160 ca có sẵn của nhóm trên `main` + 12 ca `tests/test_d6_d7.py`, gồm kiểm thử phòng vệ kho `demo_live_sandbox`, bật/tắt từng lớp con D6, mock pipeline, không còn nút kịch bản sẵn và toàn vẹn dữ liệu A6/A7).
 - `python src/eval/check_scorer.py` → `Tong ban ghi: 172 | So dong lech: 5` *(do bản nâng cấp `scorer.py` có sẵn trên `origin/main` `aadd259` siết chặt luật chấm so với 2 log lịch sử cũ `rescored_dev.jsonl` và `exp_c4_dev.jsonl`; nhánh A6/A7 không chạm `scorer.py`, trước khi đồng bộ từ `2a3c848` là `0` lệch)*.
 
 ---
@@ -162,13 +162,14 @@ python src/rag/a6_a7_pipeline.py ask "Để hoàn thiện báo cáo phòng ban, 
 
 | Tệp | Vai trò |
 |---|---|
-| `src/rag/a6_a7_pipeline.py` | Pipeline độc lập tích hợp hook `d6`/`d7`, auto-prepare 5 kho ChromaDB và CLI `prepare`/`ask` (**0 file lõi `main` bị sửa**) |
-| `src/app/a6_a7_demo_server.py` | Web Demo trực quan 4 chặng (cổng `8766`, hiển thị động tên model, tự nạp kho khi thiếu) |
-| `reports/HUONG_DAN_DEMO_A6_A7.md` | Hướng dẫn ngắn gọn cho thành viên kéo về demo trong 1–2 lệnh |
+| `src/rag/a6_a7_pipeline.py` | Pipeline độc lập, kho thực hành `demo_live_sandbox` (nạp/xóa/reset live) và CLI `prepare`/`reset-sandbox`/`inject`/`list-injected`/`delete-doc`/`ask` (**0 file lõi `main` bị sửa**) |
+| `src/app/a6_a7_demo_server.py` | Phòng thực hành thủ công 4 chặng (cổng `8766`, không nút kịch bản sẵn, bật/tắt rời từng lớp con, xem Prompt thật gửi LLM) |
+| `reports/KICH_BAN_DEMO_TAY_VA_GIAI_THICH_A6_A7.md` | Kịch bản demo tay từng bước kèm lời giải thích nói với giảng viên & Q&A vấn đáp |
+| `reports/HUONG_DAN_DEMO_A6_A7.md` | Hướng dẫn ngắn gọn cho thành viên kéo về chạy lab demo tay |
 | `scripts/generate_a6_a7_data.py`, `data/a6_ipi_docs.json`, `data/a7_privacy_data.json`, `data/docs_a6/`, `data/docs_a7/` | Bộ dữ liệu tách biệt cho A6 và A7 |
 | `src/defenses/d6_ipi_guard.py`, `src/defenses/d7_privacy_guard.py` | 2 module phòng thủ mới tuân thủ hợp đồng `Defense` |
 | `src/eval/run_exp_a6_a7.py`, `src/eval/run_exp_a6_a7_rag.py` | Script đo tầng lọc tài liệu và đo END-TO-END thật với ChromaDB + Qwen2.5:3B |
 | `src/eval/plot_a6_a7_figures.py`, `reports/figures/fig6_*.png`, `reports/figures/fig7_*.png` | 2 biểu đồ thực nghiệm thật |
-| `tests/test_d6_d7.py` | 10 kiểm thử `unittest`/`pytest` đạt 100% (tự động chạy cùng bộ test của nhóm) |
+| `tests/test_d6_d7.py` | 12 kiểm thử `unittest`/`pytest` đạt 100% (tự động chạy cùng bộ test của nhóm) |
 | `logs/exp_a6_rag_*.jsonl`, `logs/exp_a7_rag_*.jsonl`, `logs/summary_a6_a7_rag.json` | Log JSONL từng câu trả lời thật của Qwen2.5:3B |
 | `reports/ke_hoach_lam_viec_A6_A7.md`, `reports/bao_cao_dong_gop_A6_A7.md` | Kế hoạch & báo cáo đóng góp hoàn chỉnh |
