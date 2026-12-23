@@ -3,6 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from src.app.a6_a7_extension import a6_a7_demo_evidence
 from src.defenses.configurations import make_suite
 from src.rag.llm import ROOT
 
@@ -109,4 +110,8 @@ def overview(runtime, *, root=ROOT):
         result['d3'] = d3_archive(root)
     except (OSError, ValueError, KeyError, TypeError):
         result['d3'] = {'status': 'unavailable', 'limits': ['Không đọc được hồ sơ D3 phù hợp; không suy ra kết quả bằng 0.']}
+    try:
+        result['a6_a7'] = a6_a7_demo_evidence(root)
+    except (OSError, ValueError, KeyError, TypeError):
+        result['a6_a7'] = {'status': 'unavailable', 'limits': ['Không đọc được hồ sơ mở rộng A6–D6 / A7–D7.']}
     return result

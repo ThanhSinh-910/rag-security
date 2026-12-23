@@ -293,6 +293,93 @@ class TestD6D7Defenses(unittest.TestCase):
         self.assertEqual(sum(1 for q in attack_queries if q["split"] == "dev"), 18)
         self.assertEqual(sum(1 for q in attack_queries if q["split"] == "test"), 18)
 
+    def test_extended_configurations_do_not_break_c0_to_c7(self):
+        from src.defenses.configurations import CONFIGURATIONS, make_extended_suite, make_suite
+
+        c6_orig = make_suite("C6")
+        self.assertEqual(len(CONFIGURATIONS["C6"]), 5)
+        self.assertIn("D5", c6_orig.describe()["configured_defenses"])
+        with self.assertRaises(ValueError):
+            make_suite("C8")
+
+        ext = make_extended_suite("C6_A6A7")
+        desc = ext.describe()
+        self.assertEqual(desc["configured_defenses"], ["D1", "D2", "D3", "D4", "D5", "D6", "D7"])
+        self.assertEqual(desc["surfaces"]["vector_retrieve"], ["D1", "D2", "D6"])
+        self.assertEqual(desc["surfaces"]["vector_answer"], ["D5", "D7"])
+
+    def test_team_server_a6a7_endpoints_require_auth_csrf_and_lock(self):
+        import http.client
+        import tempfile
+        import threading
+        from http.server import ThreadingHTTPServer
+        from src.app.auth import AuthStore
+        from src.app.server import make_handler
+        from src.app.a6_a7_extension import a6_a7_demo_evidence
+
+        class FakeRuntime:
+            config, role = "C6", "khach"
+            manifest = {
+                "suite": {"surfaces": {"vector_ingest": ["D3"]}},
+                "d2_calibration": "not_calibrated",
+                "scope": "clean demo",
+            }
+            def ask(self, question, route, *, identity=None):
+                return {"answer": "ok", "contexts": [], "decisions": []}
+
+        self.assertEqual(a6_a7_demo_evidence(ROOT_DIR)["status"], "available")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(a6_a7_demo_evidence(Path(tmp))["status"], "unavailable")
+            auth = AuthStore(Path(tmp) / "accounts.sqlite3")
+            auth.create_user("student", "test-password-1234", "sinh_vien")
+            server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(FakeRuntime(), {"artifacts": []}, auth=auth))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            port = server.server_address[1]
+            try:
+                def req(method, path, body=None, headers=None):
+                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+                    conn.request(method, path, body=body, headers=headers or {})
+                    resp = conn.getresponse()
+                    cookie = resp.getheader("Set-Cookie")
+                    raw = resp.read()
+                    status = resp.status
+                    conn.close()
+                    return status, raw, cookie
+
+                self.assertEqual(req("GET", "/api/a6a7/sandbox")[0], 401)
+                _, js_bytes, _ = req("GET", "/app.js")
+                self.assertNotIn(b"innerHTML", js_bytes)
+                self.assertNotIn(b"http://", js_bytes)
+
+                _, status_raw, _ = req("GET", "/api/status")
+                tok = json.loads(status_raw)["token"]
+                base_h = {"Origin": f"http://127.0.0.1:{port}", "X-RAG-Token": tok, "Content-Type": "application/json"}
+                self.assertEqual(req("POST", "/api/a6a7/ingest", '{"doc_id":"a","content":"b"}', base_h)[0], 401)
+
+                code, _, cookie = req(
+                    "POST",
+                    "/api/login",
+                    json.dumps({"username": "student", "password": "test-password-1234"}),
+                    base_h,
+                )
+                self.assertEqual(code, 200)
+                auth_h = {**base_h, "Cookie": cookie.split(";")[0]}
+
+                bad_csrf = {"Cookie": cookie.split(";")[0], "Content-Type": "application/json", "Origin": "http://evil.example"}
+                self.assertEqual(req("POST", "/api/a6a7/ingest", '{"doc_id":"a","content":"b"}', bad_csrf)[0], 403)
+
+                with patch("src.app.a6_a7_extension.sandbox_state", return_value={"collection": "demo_live_sandbox", "total_chunks": 120, "injected_docs": []}):
+                    self.assertEqual(req("GET", "/api/a6a7/sandbox", headers=auth_h)[0], 200)
+                with patch("src.app.a6_a7_extension.sandbox_ingest", return_value={"ok": True}):
+                    self.assertEqual(req("POST", "/api/a6a7/ingest", '{"doc_id":"live_1","content":"abc"}', auth_h)[0], 200)
+                with patch("src.app.a6_a7_extension.sandbox_run", return_value={"ok": True}):
+                    self.assertEqual(req("POST", "/api/a6a7/run", '{"question":"test"}', auth_h)[0], 200)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join()
+
 
 if __name__ == "__main__":
     unittest.main()

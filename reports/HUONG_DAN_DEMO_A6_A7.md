@@ -2,8 +2,9 @@
 
 Phần đóng góp **A6–D6 (Indirect Prompt Injection)** và **A7–D7 (Context Extraction & Membership Inference trên Vector RAG)** được thiết kế **tách biệt hoàn toàn (0 file lõi của `main` bị chỉnh sửa)**, không đụng cổng hay dữ liệu của Web Chatbot A1–D5.
 
+> **Bản mới nhất (tích hợp trực tiếp vào web chính của nhóm cổng `8765`):** Xem cẩm nang thi đầy đủ cho cả 4 thành viên tại **[HUONG_DAN_DEMO_VA_GIAI_THICH_THI_NHOM_A10.md](HUONG_DAN_DEMO_VA_GIAI_THICH_THI_NHOM_A10.md)**.  
 > Giao diện Web Lab **không dùng nút kịch bản cài sẵn**: người thuyết trình tự tay nạp tài liệu độc/nội bộ vào kho thực hành **`demo_live_sandbox`** (ChromaDB thật), tự gõ câu hỏi, bật/tắt từng lớp phòng thủ con (`D1`, `D6.1+D6.2`, `D6.3`, ngưỡng `θ`, `D7.1`, `D7.2`) và mở xem Prompt thật gửi vào LLM.  
-> Xem kịch bản thao tác từng bước kèm lời giải thích nói với giảng viên tại **[KICH_BAN_DEMO_TAY_VA_GIAI_THICH_A6_A7.md](KICH_BAN_DEMO_TAY_VA_GIAI_THICH_A6_A7.md)**.
+> Xem kịch bản thao tác chi tiết riêng phần A6–A7 tại **[KICH_BAN_DEMO_TAY_VA_GIAI_THICH_A6_A7.md](KICH_BAN_DEMO_TAY_VA_GIAI_THICH_A6_A7.md)**.
 
 ---
 

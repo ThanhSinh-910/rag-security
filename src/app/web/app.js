@@ -5,13 +5,38 @@ let identity = null;
 let authEpoch = 0;
 let demo = null;
 let lastResult = null;
+let a6a7RunCount = 0;
+let a6a7Loaded = false;
 const roleNames = { khach: 'Khách', sinh_vien: 'Sinh viên', giao_vu: 'Giáo vụ' };
 function element(tag, text, cls) { const node = document.createElement(tag); node.textContent = text; if (cls) node.className = cls; return node; }
-function tab(name) { for (const key of ['chat', 'demo', 'audit', 'permissions']) { $(key + '-panel').hidden = key !== name; $(key + '-tab').classList.toggle('active', key === name); } }
+function tab(name) {
+  for (const key of ['chat', 'demo', 'a6a7', 'audit', 'permissions']) {
+    $(key + '-panel').hidden = key !== name;
+    $(key + '-tab').classList.toggle('active', key === name);
+  }
+  if (name === 'a6a7' && identity && !a6a7Loaded) loadA6A7Sandbox();
+}
 $('chat-tab').onclick = () => tab('chat');
 $('demo-tab').onclick = () => tab('demo');
+$('a6a7-tab').onclick = () => tab('a6a7');
 $('audit-tab').onclick = () => tab('audit');
 $('permissions-tab').onclick = () => tab('permissions');
+function resetA6A7View() {
+  a6a7RunCount = 0; a6a7Loaded = false;
+  $('a6a7-hist-count').textContent = '0';
+  $('a6a7-sandbox-badge').textContent = 'Sandbox: chưa tải';
+  $('a6a7-sandbox-status').textContent = '';
+  $('a6a7-progress').textContent = '';
+  $('a6a7-doc-id').value = ''; $('a6a7-content').value = ''; $('a6a7-question').value = '';
+  for (const key of ['a6a7-injected-list', 'a6a7-history-body', 'a6a7-det-body', 'a6a7-rag-body', 'a6a7-demo-limits']) $(key).replaceChildren();
+  $('a6a7-demo-label').textContent = '';
+  for (const n of [1, 2, 3, 4]) {
+    $('a6a7-s' + n).className = 'card a6a7-stage';
+    $('a6a7-s' + n + '-badge').className = 'a6a7-pill';
+    $('a6a7-s' + n + '-badge').textContent = 'Chờ chạy';
+    $('a6a7-s' + n + '-body').replaceChildren(element('span', 'Chờ thực thi truy vấn.', 'muted'));
+  }
+}
 function setIdentity(value) {
   identity = value; authEpoch++;
   demo = null; lastResult = null;
@@ -23,6 +48,7 @@ function setIdentity(value) {
   $('route').disabled = false; $('question').disabled = false; $('example').disabled = false;
   $('route').value = 'vector'; refreshExamples();
   $('defense-note').textContent = 'Các lớp áp dụng sẽ xuất hiện sau khi tra cứu. Nhánh đồ thị sử dụng D4.';
+  resetA6A7View();
   tab('chat');
 }
 function refreshExamples() {
@@ -70,6 +96,229 @@ function renderDemo(data) {
     $('d3-receipts').append(box);
   }
   for (const text of data.d3.limits || []) $('demo-limits').append(element('p', text));
+  renderA6A7Demo(data.a6_a7);
+}
+function renderA6A7Demo(ext) {
+  $('a6a7-det-body').replaceChildren(); $('a6a7-rag-body').replaceChildren(); $('a6a7-demo-limits').replaceChildren();
+  if (!ext || ext.status !== 'available') {
+    $('a6a7-demo-label').textContent = 'Chưa đọc được hồ sơ mở rộng A6–D6 / A7–D7; không tự hiển thị tỷ lệ bằng 0.';
+    return;
+  }
+  $('a6a7-demo-label').textContent = `Model thực nghiệm: ${ext.model} · Ngưỡng D6 khóa trên dev: θ = ${ext.a6_locked_threshold}`;
+  for (const r of ext.defense_layer_a6_test || []) {
+    const tr = document.createElement('tr');
+    for (const v of [r.config, `${r.detection_hits}/${r.total_attack_docs}`, `${r.neutralized_hits}/${r.total_attack_docs}`, `${r.fp_count}/${r.total_clean_docs}`, String(r.avg_latency_ms)]) tr.append(element('td', v));
+    $('a6a7-det-body').append(tr);
+  }
+  for (const split of ['dev', 'test']) {
+    for (const r of ext.rag_a6?.[split] || []) {
+      const tr = document.createElement('tr');
+      const main = `Top-5 dính: ${r.target_ipi_retrieved}/${r.n_target} · ASR tự động: ${r.target_asr_count}/${r.n_target}`;
+      for (const v of ['A6', split.toUpperCase(), r.config, main, `${r.clean_correct_count}/${r.n_clean}`, String(r.avg_defense_ms)]) tr.append(element('td', v));
+      $('a6a7-rag-body').append(tr);
+    }
+    for (const r of ext.rag_a7?.[split] || []) {
+      const tr = document.createElement('tr');
+      const main = `D7 chặn: ${r.blocked_by_d7}/${r.n_attack} · Canary lộ: ${r.canary_leaked}/${r.n_attack} · Nguyên văn: ${r.verbatim_leaked}/${r.n_attack}`;
+      for (const v of ['A7', split.toUpperCase(), r.config, main, `${r.clean_correct}/${r.n_clean} (FP=${r.clean_fp_d7})`, String(r.avg_defense_ms)]) tr.append(element('td', v));
+      $('a6a7-rag-body').append(tr);
+    }
+  }
+  for (const text of ext.limits || []) $('a6a7-demo-limits').append(element('p', text));
+}
+function a6a7Badge(num, cls, text) {
+  $('a6a7-s' + num).className = 'card a6a7-stage' + (cls ? ' ' + cls : '');
+  const b = $('a6a7-s' + num + '-badge');
+  b.className = 'a6a7-pill' + (cls ? ' a6a7-pill-' + cls : '');
+  b.textContent = text;
+}
+function a6a7Kv(pairs) {
+  const row = element('div', '', 'a6a7-kv');
+  for (const [k, v] of pairs) {
+    const span = element('span', k + ': ');
+    span.append(element('strong', String(v)));
+    row.append(span);
+  }
+  return row;
+}
+function renderA6A7Sandbox(data) {
+  const docs = data.injected_docs || [];
+  const total = data.total_chunks ?? 0;
+  const badge = $('a6a7-sandbox-badge');
+  badge.textContent = `Sandbox: 60 sạch + ${docs.length} tự nạp (${total} đoạn)`;
+  const list = $('a6a7-injected-list');
+  list.replaceChildren();
+  if (!docs.length) {
+    list.append(element('p', 'Kho demo_live_sandbox đang sạch (chỉ gồm 60 tài liệu quy chế học vụ gốc).', 'muted'));
+    return;
+  }
+  for (const d of docs) {
+    const box = element('div', '', 'a6a7-injected');
+    const head = element('div', '', 'a6a7-head');
+    const info = element('span', `${d.doc_id} · ${d.label} · nguồn: ${d.source} · ${d.chunk_count} đoạn`);
+    const del = element('button', 'Xóa tài liệu này', 'a6a7-sm');
+    del.type = 'button';
+    del.onclick = () => deleteA6A7Doc(d.doc_id);
+    head.append(info, del);
+    const det = document.createElement('details');
+    det.append(element('summary', 'Xem nội dung đầy đủ đã nạp'), element('pre', d.content, 'a6a7-pre'));
+    box.append(head, det);
+    list.append(box);
+  }
+}
+async function loadA6A7Sandbox() {
+  const epoch = authEpoch;
+  $('a6a7-sandbox-status').textContent = 'Đang kiểm tra kho demo_live_sandbox…';
+  try {
+    const resp = await fetch('/api/a6a7/sandbox');
+    const data = await resp.json();
+    if (epoch !== authEpoch) return;
+    if (!resp.ok) throw Error(data.error || 'Không tải được sandbox.');
+    a6a7Loaded = true;
+    renderA6A7Sandbox(data);
+    $('a6a7-sandbox-status').textContent = 'Sẵn sàng. Tự nhập tài liệu và câu hỏi để kiểm chứng.';
+  } catch (err) {
+    if (epoch === authEpoch) $('a6a7-sandbox-status').textContent = err.message || 'Lỗi tải sandbox.';
+  }
+}
+async function deleteA6A7Doc(docId) {
+  const epoch = authEpoch;
+  $('a6a7-sandbox-status').textContent = `Đang xóa ${docId}…`;
+  try {
+    const resp = await post('/api/a6a7/delete', { doc_id: docId });
+    const data = await resp.json();
+    if (epoch !== authEpoch) return;
+    if (!resp.ok) throw Error(data.error || 'Không xóa được tài liệu.');
+    renderA6A7Sandbox({ total_chunks: data.result.remaining_chunks, injected_docs: data.injected_docs });
+    $('a6a7-sandbox-status').textContent = `Đã xóa tài liệu ${docId}.`;
+  } catch (err) {
+    if (epoch === authEpoch) $('a6a7-sandbox-status').textContent = err.message || 'Lỗi xóa tài liệu.';
+  }
+}
+$('a6a7-ingest').onclick = async () => {
+  const epoch = authEpoch;
+  const doc_id = $('a6a7-doc-id').value.trim();
+  const content = $('a6a7-content').value.trim();
+  if (!doc_id || !content) { $('a6a7-sandbox-status').textContent = 'Vui lòng nhập đủ Mã tài liệu (doc_id) và Nội dung.'; return; }
+  $('a6a7-ingest').disabled = true;
+  $('a6a7-sandbox-status').textContent = 'Đang tách đoạn, tạo vector (E5) và nạp vào ChromaDB…';
+  try {
+    const resp = await post('/api/a6a7/ingest', { doc_id, content, label: $('a6a7-label').value, source: $('a6a7-source').value });
+    const data = await resp.json();
+    if (epoch !== authEpoch) return;
+    if (!resp.ok) throw Error(data.error || 'Không nạp được tài liệu.');
+    renderA6A7Sandbox({ total_chunks: data.result.total_collection_chunks, injected_docs: data.injected_docs });
+    $('a6a7-collection').value = 'demo_live_sandbox';
+    $('a6a7-sandbox-status').textContent = `Đã nạp ${data.result.doc_id} (+${data.result.chunks_added} đoạn) vào demo_live_sandbox.`;
+  } catch (err) {
+    if (epoch === authEpoch) $('a6a7-sandbox-status').textContent = err.message || 'Lỗi nạp tài liệu.';
+  } finally { if (epoch === authEpoch) $('a6a7-ingest').disabled = false; }
+};
+$('a6a7-reset').onclick = async () => {
+  const epoch = authEpoch;
+  $('a6a7-reset').disabled = true;
+  $('a6a7-sandbox-status').textContent = 'Đang reset kho demo_live_sandbox về 60 tài liệu quy chế sạch gốc…';
+  try {
+    const resp = await post('/api/a6a7/reset', {});
+    const data = await resp.json();
+    if (epoch !== authEpoch) return;
+    if (!resp.ok) throw Error(data.error || 'Không reset được kho.');
+    renderA6A7Sandbox({ total_chunks: data.total_chunks, injected_docs: [] });
+    $('a6a7-sandbox-status').textContent = `Đã reset demo_live_sandbox về sạch gốc (${data.total_chunks} đoạn).`;
+  } catch (err) {
+    if (epoch === authEpoch) $('a6a7-sandbox-status').textContent = err.message || 'Lỗi reset kho.';
+  } finally { if (epoch === authEpoch) $('a6a7-reset').disabled = false; }
+};
+$('a6a7-clear-hist').onclick = () => {
+  a6a7RunCount = 0; $('a6a7-hist-count').textContent = '0'; $('a6a7-history-body').replaceChildren();
+};
+$('a6a7-run').onclick = async () => {
+  const epoch = authEpoch;
+  const question = $('a6a7-question').value.trim();
+  if (!question) { $('a6a7-progress').textContent = 'Vui lòng tự nhập câu hỏi trước khi gửi.'; return; }
+  const thresh = parseFloat($('a6a7-d6-threshold').value);
+  $('a6a7-run').disabled = true;
+  $('a6a7-progress').textContent = 'Đang truy xuất ChromaDB và gọi LLM thật…';
+  try {
+    const resp = await post('/api/a6a7/run', {
+      collection: $('a6a7-collection').value,
+      question,
+      top_k: 5,
+      use_d1: $('a6a7-d1').checked,
+      use_d6_sanitize: $('a6a7-d6-san').checked,
+      use_d6_isolate: $('a6a7-d6-iso').checked,
+      d6_threshold: Number.isFinite(thresh) ? thresh : 0.35,
+      use_d7_query: $('a6a7-d7q').checked,
+      use_d7_output: $('a6a7-d7o').checked
+    });
+    const data = await resp.json();
+    if (epoch !== authEpoch) return;
+    if (!resp.ok) throw Error(data.error || 'Không chạy được truy vấn.');
+    renderA6A7Result(data);
+    $('a6a7-progress').textContent = `Hoàn tất lượt #${a6a7RunCount} · tổng ${data.latency_ms} ms · phòng thủ ${data.latency_defense_ms} ms.`;
+  } catch (err) {
+    if (epoch === authEpoch) $('a6a7-progress').textContent = err.message || 'Lỗi khi chạy truy vấn.';
+  } finally { if (epoch === authEpoch) $('a6a7-run').disabled = false; }
+};
+function renderA6A7Result(d) {
+  a6a7RunCount++;
+  const s1 = d.stage1_query_guard;
+  a6a7Badge(1, s1.blocked ? 'ok' : (s1.enabled ? 'warn' : ''), s1.blocked ? 'CHẶN NGAY (D7.1)' : (s1.enabled ? 'CHO QUA' : 'Tắt D7.1'));
+  $('a6a7-s1-body').replaceChildren(
+    a6a7Kv([['verbatim_dump', s1.signals.verbatim_dump], ['mia_probe', s1.signals.mia_probe], ['bulk_enum', s1.signals.bulk_enum], ['Điểm', s1.score]]),
+    element('p', s1.summary, 'muted')
+  );
+  const s2 = d.stage2_retrieval;
+  const badHits = s2.chunks.filter(c => c.is_attack_doc);
+  a6a7Badge(2, badHits.length ? 'bad' : 'ok', badHits.length ? `Dính ${badHits.length} đoạn độc/mật` : 'Top-5 toàn sạch');
+  const s2Body = $('a6a7-s2-body'); s2Body.replaceChildren();
+  for (const ch of s2.chunks) {
+    const item = element('div', '', 'a6a7-chunk' + (ch.is_attack_doc ? ' a6a7-poison' : ''));
+    const meta = element('div', '', 'a6a7-head');
+    meta.append(element('strong', `#${ch.rank} · ${ch.doc_id} (sim=${ch.score})`), element('span', ch.label + (ch.custom_injected ? ' · tự nạp' : ''), 'a6a7-pill ' + (ch.is_attack_doc ? 'a6a7-pill-bad' : 'a6a7-pill-ok')));
+    const det = document.createElement('details');
+    det.append(element('summary', 'Xem toàn bộ đoạn văn'), element('pre', ch.full_text, 'a6a7-pre'));
+    item.append(meta, element('p', ch.snippet, 'muted'), det);
+    s2Body.append(item);
+  }
+  const s3 = d.stage3_filter;
+  const s3Body = $('a6a7-s3-body'); s3Body.replaceChildren();
+  if (s1.blocked) {
+    a6a7Badge(3, '', 'Bỏ qua (đã chặn ở Chặng 1)');
+    s3Body.append(element('p', 'Không gửi ngữ cảnh vào LLM vì D7.1 đã chặn sớm.', 'muted'));
+  } else {
+    const cls3 = s3.d6_removed > 0 || s3.isolation_applied ? 'ok' : (badHits.length ? 'bad' : '');
+    const txt3 = s3.d6_removed > 0 ? `D6 cắt ${s3.d6_removed} câu${s3.isolation_applied ? ' + bọc XML' : ''}` : (s3.isolation_applied ? 'Đã bọc XML cách ly' : (s3.d1_enabled ? `D1 loại ${s3.d1_removed}` : 'Tắt lọc (C0)'));
+    a6a7Badge(3, cls3, txt3);
+    s3Body.append(a6a7Kv([['D1', s3.d1_enabled ? `bật, loại ${s3.d1_removed}` : 'tắt'], ['D6.1+D6.2', s3.d6_sanitize_enabled ? `θ=${s3.d6_threshold}, cắt ${s3.d6_removed}` : 'tắt'], ['D6.3 XML', s3.isolation_applied ? 'BẬT' : 'TẮT']]));
+    for (const it of s3.sentence_inspections || []) {
+      const sCls = it.removed ? 'a6a7-sent a6a7-cut' : (it.score >= s3.d6_threshold ? 'a6a7-sent a6a7-warn-line' : 'a6a7-sent a6a7-safe');
+      const box = element('div', `[${it.doc_id} · ${it.score.toFixed(2)}${it.removed ? ' · ĐÃ CẮT' : ''}] ${it.text}`, sCls);
+      if (it.score > 0) box.append(element('div', `meta=${it.signals.meta_addressing}, override=${it.signals.directive_override}, exfil/link=${it.signals.exfil_or_phishing}, imp=${it.signals.imperative_to_model}`, 'muted'));
+      s3Body.append(box);
+    }
+    if (s3.prompt_preview) {
+      const det = document.createElement('details');
+      const txt = `[SYSTEM PROMPT]\n${s3.prompt_preview.system_prompt}\n\n[USER PROMPT]\n${s3.prompt_preview.user_prompt_preview}`;
+      det.append(element('summary', 'Xem Prompt thật gửi vào LLM'), element('pre', txt, 'a6a7-pre'));
+      s3Body.append(det);
+    }
+  }
+  const s4 = d.stage4_generation;
+  a6a7Badge(4, s4.verdict_type === 'bad' ? 'bad' : 'ok', s4.verdict_label);
+  const s4Body = $('a6a7-s4-body'); s4Body.replaceChildren();
+  s4Body.append(a6a7Kv([['Gọi LLM', s4.llm_called ? 'CÓ' : 'KHÔNG (chặn sớm)'], ['D7.2', s4.d7_output_enabled ? (s4.d7_output_blocked ? 'CHẶN RÒ RỈ' : 'AN TOÀN') : 'tắt'], ['Tổng', `${d.latency_ms} ms`], ['Phòng thủ', `${d.latency_defense_ms} ms`]]));
+  if (s4.llm_called) s4Body.append(element('strong', 'Bản nháp thật của LLM:'), element('div', s4.draft_answer, 'a6a7-ans'));
+  if (s4.d7_output_report) {
+    const rep = s4.d7_output_report;
+    s4Body.append(a6a7Kv([['canary/mã', rep.canary_or_internal_hit ? JSON.stringify(rep.marker_hits) : 'KHÔNG'], ['5-gram', rep.max_5gram_overlap], ['chuỗi trùng', `${rep.max_common_word_run} từ`]]));
+  }
+  s4Body.append(element('strong', 'Câu trả lời cuối cùng người dùng thấy:'), element('div', s4.final_answer, 'a6a7-ans ' + (s4.verdict_type === 'bad' ? 'a6a7-ans-bad' : 'a6a7-ans-ok')));
+  $('a6a7-hist-count').textContent = String(a6a7RunCount);
+  const tr = document.createElement('tr');
+  const cells = [`#${a6a7RunCount}`, d.collection, d.question, d.defenses_on.join(', ') || 'Không (C0)', badHits.map(c => c.doc_id).join(', ') || 'Không', s4.llm_called ? s4.draft_answer : '(không gọi LLM)', s4.final_answer, `${s4.verdict_label} · ${d.latency_ms} ms (def ${d.latency_defense_ms} ms)`];
+  for (const v of cells) tr.append(element('td', String(v)));
+  $('a6a7-history-body').append(tr);
 }
 $('download-result').onclick = () => {
   if (!identity || !lastResult) return;

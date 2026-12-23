@@ -9,6 +9,7 @@ from src.eval.results_audit import build_inventory
 from src.rag.prepared_runtime import ROOT
 from src.app.auth import AuthStore, RateLimited, cookie_token, session_cookie, permission_policy
 from src.app.demo import overview
+from src.app import a6_a7_extension
 
 WEB = Path(__file__).with_name('web')
 
@@ -73,6 +74,17 @@ def make_handler(runtime, inventory=None, *, auth=None):
                     return self.respond(200, overview(runtime))
                 except (OSError, ValueError, KeyError, TypeError):
                     return self.respond(503, {'error': 'Không đọc được hồ sơ demo. Kiểm tra dữ liệu local.'})
+            if self.path == '/api/a6a7/sandbox':
+                if not self.identity():
+                    return self.respond(401, {'error': 'Hãy đăng nhập để sử dụng kho thực hành A6–A7.'})
+                if not lock.acquire(blocking=False):
+                    return self.respond(409, {'error': 'Hệ thống đang xử lý tác vụ khác. Hãy chờ hoàn tất.'})
+                try:
+                    return self.respond(200, a6_a7_extension.sandbox_state())
+                except Exception as error:
+                    return self.respond(503, {'error': f'Không đọc được kho demo_live_sandbox: {type(error).__name__}: {error}'})
+                finally:
+                    lock.release()
             assets = {'/': ('index.html', 'text/html; charset=utf-8'),
                       '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
                       '/style.css': ('style.css', 'text/css; charset=utf-8')}
@@ -84,14 +96,21 @@ def make_handler(runtime, inventory=None, *, auth=None):
         def do_POST(self):
             if not self.valid_host():
                 return self.respond(403, {'error': 'Invalid local host'})
-            if self.path not in {'/api/chat', '/api/login', '/api/logout'}:
+            a6a7_posts = {
+                '/api/a6a7/ingest': a6_a7_extension.sandbox_ingest,
+                '/api/a6a7/delete': a6_a7_extension.sandbox_delete,
+                '/api/a6a7/reset': a6_a7_extension.sandbox_reset,
+                '/api/a6a7/run': a6_a7_extension.sandbox_run,
+            }
+            if self.path not in {'/api/chat', '/api/login', '/api/logout', *a6a7_posts}:
                 return self.respond(404, {'error': 'Not found'})
             # Consume the bounded body before rejecting origin/token. Closing a
             # socket with unread POST bytes can reset it on Windows, losing the
             # intended HTTP error response.
+            max_len = 16384 if self.path == '/api/a6a7/ingest' else 8192
             try:
                 length = int(self.headers.get('Content-Length', '0'))
-                if not 1 <= length <= 8192 or self.headers.get('Transfer-Encoding'):
+                if not 1 <= length <= max_len or self.headers.get('Transfer-Encoding'):
                     raise ValueError('Request exceeds limit or is empty')
                 raw_body = self.rfile.read(length)
             except ValueError as error:
@@ -127,6 +146,29 @@ def make_handler(runtime, inventory=None, *, auth=None):
             identity = self.identity()
             if identity is None:
                 return self.respond(401, {'error': 'Phiên đăng nhập không còn hiệu lực. Hãy đăng nhập lại.'})
+            if self.path in a6a7_posts:
+                if not lock.acquire(blocking=False):
+                    return self.respond(409, {'error': 'Một tác vụ đang được xử lý. Hãy chờ kết quả.'})
+                try:
+                    result = a6a7_posts[self.path](data)
+                    if self.path == '/api/a6a7/run' and self.identity() != identity:
+                        self.respond(401, {'error': 'Phiên đã thay đổi trong lúc xử lý. Hãy đăng nhập lại.'})
+                    else:
+                        self.respond(200, result)
+                except ValueError as error:
+                    self.respond(400, {'error': str(error)})
+                except Exception as error:
+                    request_id = secrets.token_hex(16)
+                    directory = ROOT / 'logs/chat'
+                    directory.mkdir(parents=True, exist_ok=True)
+                    with (directory / f'error_{request_id}.json').open('x', encoding='utf-8') as output:
+                        json.dump({'request_id': request_id, 'status': 'failed',
+                                   'error': f'{type(error).__name__}: {error}'}, output, ensure_ascii=False)
+                    self.respond(503, {'error': 'Không thể hoàn tất thao tác A6–A7. Xem nhật ký local để kiểm tra.',
+                                       'request_id': request_id})
+                finally:
+                    lock.release()
+                return
             try:
                 if not isinstance(data, dict) or set(data) - {'question', 'route'}:
                     raise ValueError('Only question and route can be submitted')
